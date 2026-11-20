@@ -9,8 +9,15 @@
  * @param winding4 Pin for winding 4
  * @return ESP_OK if successful, otherwise an error code
  */
-int motor_init(Unipolar_5wire_stepper_motor *motor, uint32_t winding1, uint32_t winding2, uint32_t winding3, uint32_t winding4)
+Unipolar_5wire_stepper_motor* motor_init( uint32_t winding1, uint32_t winding2, uint32_t winding3, uint32_t winding4)
 {
+
+    Unipolar_5wire_stepper_motor *motor = (Unipolar_5wire_stepper_motor *)malloc(sizeof(Unipolar_5wire_stepper_motor));
+
+    if( motor == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
     motor->Position = 0;
     motor->WINDING1 = winding1;
     motor->WINDING2 = winding2;
@@ -22,7 +29,7 @@ int motor_init(Unipolar_5wire_stepper_motor *motor, uint32_t winding1, uint32_t 
     ESP_ERROR_CHECK(gpio_set_direction(motor->WINDING3, GPIO_MODE_OUTPUT));
     ESP_ERROR_CHECK(gpio_set_direction(motor->WINDING4, GPIO_MODE_OUTPUT));
 
-    return ESP_OK;
+    return motor;
 }
 
 int get_motor_position(Unipolar_5wire_stepper_motor *motor) {
@@ -35,7 +42,7 @@ int get_motor_position(Unipolar_5wire_stepper_motor *motor) {
  * @param direction Direction of the step (1 for forward, -1 for backward)
  * @return ESP_OK if successful, otherwise an error code
  */
-int step_motor(Unipolar_5wire_stepper_motor *motor, int direction)
+int step_motor(Unipolar_5wire_stepper_motor *motor, motor_direction direction)
 {
    
     if( direction != CW && direction != CCW) {

@@ -1,4 +1,3 @@
-#include "driver/gpio.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,25 +30,21 @@ typedef enum {
 } motor_direction;
 
 /**
- * @brief Initialize the motor
- * @param motor Pointer to the motor structure
- * @param winding1 Pin for winding 1
- * @param winding2 Pin for winding 2
- * @param winding3 Pin for winding 3
- * @param winding4 Pin for winding 4
- * @return ESP_OK if successful, otherwise an error code
+ * brief Initialize the motor
+ * param motor Pointer to the motor structure
+ * param winding1 Pin for winding 1
+ * param winding2 Pin for winding 2
+ * param winding3 Pin for winding 3
+ * param winding4 Pin for winding 4
+ * return ESP_OK if successful, otherwise an error code
  */
-int motor_init(Unipolar_5wire_stepper_motor *motor, uint32_t winding1, uint32_t winding2, uint32_t winding3, uint32_t winding4);
+
+Unipolar_5wire_stepper_motor* motor_init( uint32_t winding1, uint32_t winding2, uint32_t winding3, uint32_t winding4);
 
 
 int get_motor_position(Unipolar_5wire_stepper_motor *motor);
 
-/**
- * @brief Step the motor
- * @param motor Pointer to the motor structure
- * @param direction Direction of the step (1 for forward, -1 for backward)
- * @return ESP_OK if successful, otherwise an error code
- */
-int step_motor(Unipolar_5wire_stepper_motor *motor, int steps , int direction);
+
+int step_motor(Unipolar_5wire_stepper_motor *motor, motor_direction direction);
 
 #endif // UNIPOLAR_5WIRE_STEPPER_H

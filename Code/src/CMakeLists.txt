@@ -3,6 +3,8 @@
 
 FILE(GLOB_RECURSE app_sources ${CMAKE_SOURCE_DIR}/src/*.*)
 
-idf_component_register(SRCS ${app_sources}
-                        PRIV_REQUIRES Unipolar_5wire_Stepper
-                        )
+idf_component_register(
+    SRC_DIRS "."
+    INCLUDE_DIRS "." "../include"
+    REQUIRES MotorController esp_adc
+)
