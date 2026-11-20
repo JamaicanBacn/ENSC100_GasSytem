@@ -3,6 +3,7 @@
 #include "freertos/task.h"
 
 #include <stdlib.h>
+#include "driver/gpio.h"
 
 #ifndef UNIPOLAR_5WIRE_STEPPER_H
 #define UNIPOLAR_5WIRE_STEPPER_H

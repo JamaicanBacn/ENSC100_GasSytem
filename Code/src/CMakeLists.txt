@@ -7,4 +7,5 @@ idf_component_register(
     SRC_DIRS "."
     INCLUDE_DIRS "." "../include"
     REQUIRES MotorController esp_adc
+    PRIV_REQUIRES esp_driver_gpio
 )

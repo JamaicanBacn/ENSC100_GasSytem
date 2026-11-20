@@ -8,17 +8,13 @@
 
 #include "Unipolar_5wire_Stepper.h"
 #include "esp_adc/adc_oneshot.h"
+#include "driver/gpio.h"
 
-
-#define V_MAX 3.3 // maximum voltage of the potentiometer
-#define V_MIN 0.0 // minimum voltage of the potentiometer
-
-pthread_mutex_t position_mutex; // Mutex for protecting access to the position variable
-pthread_t position_thread; // Thread for the position controller
+extern pthread_mutex_t position_mutex; // Mutex for protecting access to the position variable
+extern pthread_t position_thread; // Thread for the position controller
 
 typedef struct{
     int ADC_CHANNEL; // ADC channel for the potentiometer
-    double read_voltage; // Voltage read from the potentiometer
 } ADC_Config; // Structure to hold ADC configuration
 
 typedef struct {
@@ -33,20 +29,19 @@ typedef struct {
 
 // Translates Voltage to Position
 // This is a linear translation, and the values are based on the specific potentiometer and motor used in this project.
-#define V_TO_POS(V)  ((int)((V - V_MIN) / (V_MAX - V_MIN) * STEPPER_STEPS_PER_REV))
 
 // Inits the positions controller, and sets the potentiometer pin to read from
 PositionController* init_position_controller( int PotentiometerPin , Unipolar_5wire_stepper_motor *motor);
 
 //returns the current position of the controller
-int get_controller_position();
+int get_controller_position( PositionController *controller );
 
 //resets the position of the motor
 int reset_position();
 
 int validate_position(int position);
 
-int set_position(int target_position, Unipolar_5wire_stepper_motor *motor);
+int set_position(int target_position, PositionController *controller);
 
 void* position_controller_thread(void *arg);
 

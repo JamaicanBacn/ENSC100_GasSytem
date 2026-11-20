@@ -23,7 +23,7 @@ PositionController* init_position_controller(int ADC_CHANNEL , Unipolar_5wire_st
 
     // Configure the input range and resolution.
     adc_oneshot_chan_cfg_t channel_config = {
-        .atten = ADC_ATTEN_DB_11,
+        .atten = ADC_ATTEN_DB_12,
         .bitwidth = ADC_BITWIDTH_12,
     };
 
@@ -43,17 +43,31 @@ PositionController* init_position_controller(int ADC_CHANNEL , Unipolar_5wire_st
 
 }
 
-int get_controller_position() {
+int get_controller_position( PositionController *controller ) {
     pthread_mutex_lock(&position_mutex);
-    int position = ;
+    
+    ESP_ERROR_CHECK(adc_oneshot_read(
+        ADC_UNIT_1,
+        controller->ADC.ADC_CHANNEL,
+        &controller->current_position
+    ));
+    
     pthread_mutex_unlock(&position_mutex);
-    return position;
+    return controller->current_position;
 }
 
-int set_position(int target_position, Unipolar_5wire_stepper_motor *motor) {
+int validate_position(int position) {
+    if (position < 0 || position >= STEPPER_STEPS_PER_REV) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
+}
+
+int set_position(int target_position, PositionController *controller) {
     
 
-    int position = get_controller_position();
+    int position = get_controller_position(controller);
+
     
     return ESP_OK;
 }

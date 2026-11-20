@@ -1,5 +1,4 @@
 #include "Unipolar_5wire_stepper.h"
-
 /**
  * @brief Initialize the motor
  * @param motor Pointer to the motor structure
@@ -15,7 +14,7 @@ Unipolar_5wire_stepper_motor* motor_init( uint32_t winding1, uint32_t winding2, 
     Unipolar_5wire_stepper_motor *motor = (Unipolar_5wire_stepper_motor *)malloc(sizeof(Unipolar_5wire_stepper_motor));
 
     if( motor == NULL) {
-        return ESP_ERR_NO_MEM;
+        return NULL;
     }
 
     motor->Position = 0;
