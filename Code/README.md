@@ -1,6 +1,6 @@
 # Potentiometer / servo bench test
 
-Standalone ESP32 ESP-IDF PlatformIO project. Existing Code project is unchanged.
+ESP32 ESP-IDF PlatformIO project. This replaces the earlier stepper test.
 Use a loose servo or disconnected dummy mechanism only, never a live stove.
 
 ## Wiring
@@ -12,11 +12,11 @@ Use a loose servo or disconnected dummy mechanism only, never a live stove.
 
 ## Build and upload
 
-Open ServoPotTest as its own PlatformIO project or run:
+Open Code as its own PlatformIO project or run:
 ```
-pio run -d ServoPotTest
-pio run -d ServoPotTest -t upload
-pio device monitor -d ServoPotTest
+pio run -d Code
+pio run -d Code -t upload
+pio device monitor -d Code
 ```
 COM8 follows the existing project; change upload_port if necessary.
 
