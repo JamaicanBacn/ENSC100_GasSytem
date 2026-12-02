@@ -31,14 +31,14 @@ static QueueHandle_t display_queue;
 #define EDGES_PER_DETENT       4
 #define ENCODER_DIRECTION      1   // Change to -1 to reverse direction.
 #define ENCODER_TRAVEL_DEG     360
-// Measured approximately 90 degrees across the current PWM endpoints.
-// Recalibrate on an unloaded servo if pulse endpoints or servo change.
-#define SERVO_TRAVEL_DEG       90
+// Nominal SG90 command range; not a measured shaft angle.
+// Calibrate on an unloaded servo before relying on either endpoint.
+#define SERVO_TRAVEL_DEG       180
 
 #define PWM_FREQ_HZ            50
 #define PWM_BITS               16
-#define SERVO_MIN_US           1000
-#define SERVO_MAX_US           2000
+#define SERVO_MIN_US           544
+#define SERVO_MAX_US           2400
 
 static portMUX_TYPE encoder_lock = portMUX_INITIALIZER_UNLOCKED;
 static int position_detents = 0;

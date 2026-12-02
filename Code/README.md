@@ -43,22 +43,25 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 
 ## Behaviour
 
-- Boot commands minimum PWM (1000us) and resets logical position to 0.
+- Boot commands minimum PWM (544us) and resets logical position to 0.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
-- LCD shows estimated servo travel (0–90 degrees by default, based on observed
-  unloaded travel). This is not measured feedback. Serial logs report both angles.
+- LCD shows nominal servo command angle (0–180 degrees by default). This is not measured feedback. Serial logs report both angles.
 - The initial PWM command is sent immediately; no software settling delay blocks
   encoder or LCD startup.
 - First debounced button press latches emergency stop and commands 0.
 - Rotation is discarded while stopped, even if the button is released.
 - A separate button press clears the stop at zero, without restoring old heat.
-- LCD displays estimated commanded servo angle, not temperature or verified shaft angle.
+- LCD displays nominal commanded servo angle, not temperature or verified shaft angle.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
   Power loss clears the software latch and may leave the physical shaft in place.
   Never rely on this as a real burner shutdown mechanism.
-- The servo pulse range is 1000–2000us initially. A standard SG90/MG996R cannot
+- The SG90 test pulse range is 544–2400us (Arduino Servo library defaults).
+  These are not guaranteed safe endpoints for every clone. Test unloaded; if
+  buzzing or binding occurs, disconnect power and narrow the pulse range.
+  Start with the previously working 1000–2000us if uncertain, then widen
+  endpoints in small increments. A standard SG90/MG996R cannot
   physically rotate 360 degrees without an appropriate transmission. Verify
   endpoints unloaded; do not force the servo against its mechanical stops.
 
