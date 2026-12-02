@@ -83,9 +83,9 @@ flash endurance is finite. This is command memory, not actual shaft feedback.
 
 ## ESP-NOW receiver module
 
-The receiver in `src/esp_now_stop.c` is idle. The controller uses the local
-button and the stop latch stored in NVS. This firmware leaves the Wi-Fi radio off
-and requires only the controller board.
+The receiver in `components/wireless_stop/esp_now_stop.c` is idle. The
+controller uses the local button and the stop latch stored in NVS. This
+firmware leaves the Wi-Fi radio off and requires only the controller board.
 
 The receiver's current bench protocol uses Wi-Fi station mode on channel 1
 and the broadcast address `FF:FF:FF:FF:FF:FF`. It expects four raw bytes.
@@ -102,6 +102,18 @@ stop or reset path.
 This bench protocol uses unencrypted broadcasts and does not verify sender
 identity or detect a missing sender. Keep the servo unloaded and disconnected
 from any appliance or mechanism.
+
+## Firmware layout
+
+| Directory | Responsibility |
+|---|---|
+| `src/` | ESP32 entry point and controller loop |
+| `components/servo_control/` | Encoder, stop button, servo PWM, and shared detent range |
+| `components/display/` | Display updates and LCD driver |
+| `components/position_storage/` | NVS storage for the commanded position and stop latch |
+| `components/wireless_stop/` | ESP-NOW receiver reserved for the second board |
+
+Each component declares its sources and dependencies in its own `CMakeLists.txt`.
 
 ## Build
 
