@@ -2,12 +2,12 @@
 #include <stdbool.h>
 #include "lcd.h"
 #include "esp_log.h"
-#include "freertos/queue.h"
 #include <stdio.h>
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 
 // Unloaded servo / disconnected test rig only.
