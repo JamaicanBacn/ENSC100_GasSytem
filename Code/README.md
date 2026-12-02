@@ -46,7 +46,7 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 - Boot commands minimum PWM (544us). NVS remembers the last commanded detent and emergency latch.
   By default, the previous command is shown on the LCD, but is not automatically reapplied.
   Rotate the encoder to choose a new setting from zero. A stored stop remains latched.
-- The BENCH_RESTORE_ON_BOOT flag in main.c is disabled by default. Only for a physically
+- The BENCH_RESTORE_ON_BOOT flag in controller.c is disabled by default. Only for a physically
   disconnected, unloaded test servo, setting it to 1 restores the saved command at boot.
   Never enable this on an operating heating appliance.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
@@ -80,6 +80,29 @@ available. The most recent command can be lost if power is cut before the commit
 A flash erase removes saved data. NVS initialization/read failures start in stop mode;
 the firmware never automatically erases the partition. NVS includes wear leveling, but
 flash endurance is finite. This is command memory, not actual shaft feedback.
+
+## ESP-NOW stop input
+
+The receiver uses ESP-NOW in Wi-Fi station mode on channel 1. Configure the
+second ESP32 for the same channel and add the broadcast peer
+`FF:FF:FF:FF:FF:FF`. Send the four raw bytes below, without a string terminator.
+
+| Switch state | Payload (hex) |
+|---|---|
+| Stop asserted | `45 53 01 01` |
+| Switch released | `45 53 01 00` |
+
+A stop packet latches the controller at zero and is persisted like a local
+stop. A release packet only allows a subsequent local button press to clear
+the latch at zero. The sender should repeat its current state to tolerate
+packet loss. A received assertion remains in effect until a release arrives.
+The local button is available before the first packet if the radio initialized
+successfully. Radio initialization failure starts the controller stopped and
+requires a reboot to retry initialization.
+
+This bench protocol uses unencrypted broadcasts and does not verify sender
+identity or detect a missing sender. Keep the servo unloaded and disconnected
+from any appliance or mechanism.
 
 ## Build
 
