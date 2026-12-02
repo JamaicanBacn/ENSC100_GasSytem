@@ -6,6 +6,7 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_err.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -29,13 +30,15 @@ static QueueHandle_t display_queue;
 #define ENCODER_DETENTS_PER_REV 20
 #define EDGES_PER_DETENT       4
 #define ENCODER_DIRECTION      1   // Change to -1 to reverse direction.
-#define MAX_POSITION_DEG       360
+#define ENCODER_TRAVEL_DEG     360
+// Measured approximately 90 degrees across the current PWM endpoints.
+// Recalibrate on an unloaded servo if pulse endpoints or servo change.
+#define SERVO_TRAVEL_DEG       90
 
 #define PWM_FREQ_HZ            50
 #define PWM_BITS               16
 #define SERVO_MIN_US           1000
 #define SERVO_MAX_US           2000
-#define STARTUP_SETTLE_MS      750
 
 static portMUX_TYPE encoder_lock = portMUX_INITIALIZER_UNLOCKED;
 static int position_detents = 0;
@@ -181,9 +184,9 @@ static int position_to_pulse(int detents)
 static void draw_display(int position, bool stopped)
 {
     char line[32];
-    unsigned angle = (unsigned)(position * MAX_POSITION_DEG /
+    unsigned angle = (unsigned)((position * SERVO_TRAVEL_DEG + ENCODER_DETENTS_PER_REV / 2) /
                                 ENCODER_DETENTS_PER_REV);
-    snprintf(line, sizeof(line), "Heat: %3u deg", angle);
+    snprintf(line, sizeof(line), "Servo: %3u deg", angle);
     lcd_write_line(0, line);
     lcd_write_line(1, stopped ? "EMERGENCY STOP" :
                               (position == 0 ? "ZERO - COMMAND" : "NORMAL - SET"));
@@ -233,13 +236,16 @@ static TickType_t delay_ticks(unsigned ms)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Boot: encoder/servo/LCD bench controller");
+    ESP_LOGI(TAG, "Boot: encoder/servo/LCD bench controller; reset reason=%d",
+             (int)esp_reset_reason());
+    if (esp_reset_reason() == ESP_RST_BROWNOUT) {
+        ESP_LOGW(TAG, "Brownout reset detected: check power supply");
+    }
     servo_init();
     servo_write_us(SERVO_MIN_US);
     ESP_LOGI(TAG, "PWM active on GPIO18, startup command %d us", SERVO_MIN_US);
 
     switch_init();
-    vTaskDelay(delay_ticks(STARTUP_SETTLE_MS));
     encoder_init();
 
     bool raw_pressed = gpio_get_level(ENCODER_SW_GPIO) == 0;
@@ -302,12 +308,14 @@ void app_main(void)
         }
 
         if ((now - last_log) >= delay_ticks(LOG_INTERVAL_MS)) {
-            ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu angle=%d PWM=%d us stop=%s",
+            ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu dial=%d deg servo_est=%d deg PWM=%d us stop=%s",
                      gpio_get_level(ENCODER_A_GPIO),
                      gpio_get_level(ENCODER_B_GPIO),
                      gpio_get_level(ENCODER_SW_GPIO),
                      (unsigned long)get_encoder_edges(),
-                     position * MAX_POSITION_DEG / ENCODER_DETENTS_PER_REV,
+                     position * ENCODER_TRAVEL_DEG / ENCODER_DETENTS_PER_REV,
+                     (position * SERVO_TRAVEL_DEG + ENCODER_DETENTS_PER_REV / 2) /
+                         ENCODER_DETENTS_PER_REV,
                      position_to_pulse(position), stopped ? "ON" : "OFF");
             last_log = now;
         }

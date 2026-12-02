@@ -45,11 +45,15 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 
 - Boot commands minimum PWM (1000us) and resets logical position to 0.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
-- Requested angle is clamped to 0–360 degrees, not wrapped.
+- Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
+- LCD shows estimated servo travel (0–90 degrees by default, based on observed
+  unloaded travel). This is not measured feedback. Serial logs report both angles.
+- The initial PWM command is sent immediately; no software settling delay blocks
+  encoder or LCD startup.
 - First debounced button press latches emergency stop and commands 0.
 - Rotation is discarded while stopped, even if the button is released.
 - A separate button press clears the stop at zero, without restoring old heat.
-- LCD displays commanded angle, not measured temperature or actual shaft angle.
+- LCD displays estimated commanded servo angle, not temperature or verified shaft angle.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
   Power loss clears the software latch and may leave the physical shaft in place.
@@ -81,7 +85,13 @@ that the write sequence was sent, since RW is tied to GND.
 - Turn encoder: edges should increase; angle changes after valid quadrature
   detents. If edges are flat, inspect CLK/DT wiring and common ground.
 - If PWM changes but the servo does not move, inspect servo power/signal.
-- If the boot banner repeats or a brownout appears, use a separate servo supply.
+- Boot logs include the reset reason and ESP-IDF uptime timestamps. If the boot
+  banner repeats or a brownout appears, use a separate servo supply. If upload
+  completes but boot is delayed, press EN once (not BOOT) and compare timestamps.
+- For more travel, consult the exact positional servo specifications and calibrate
+  safe pulse endpoints on an unloaded servo. Update SERVO_MIN_US, SERVO_MAX_US
+  and SERVO_TRAVEL_DEG together. Do not force a mechanical stop or assume a
+  continuous-rotation servo supports position commands.
 - If LCD is blank, check pin 1 GND, pin 2 rated supply, pin 3 contrast, pin 5
   grounded RW, and the pin 11–14 data order. Backlight alone is not proof
   the controller is powered. With typical 5V LCDs, start with VO near GND
