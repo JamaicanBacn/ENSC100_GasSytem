@@ -7,6 +7,8 @@
 #include "driver/ledc.h"
 #include "esp_err.h"
 #include "esp_system.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -24,6 +26,7 @@ static const char *TAG = "controller";
 typedef struct {
     int position;
     bool stopped;
+    int remembered;  // -1 means no saved-position message.
 } display_state_t;
 static QueueHandle_t display_queue;
 
@@ -39,6 +42,57 @@ static QueueHandle_t display_queue;
 #define PWM_BITS               16
 #define SERVO_MIN_US           544
 #define SERVO_MAX_US           2400
+
+// Automatic motion to a saved nonzero position is disabled on boot.
+// Never enable automatic restart on a live heating appliance.
+#define BENCH_RESTORE_ON_BOOT  0
+#define NVS_STOP_BIT           0x100u
+
+static nvs_handle_t memory_handle;
+static bool memory_ready;
+static bool have_record;
+static uint32_t last_record;
+
+static esp_err_t position_memory_init(int *position, bool *stopped)
+{
+    *position = 0;
+    *stopped = false;
+    esp_err_t err = nvs_flash_init();
+    if (err != ESP_OK) return err; // Do not erase unrelated NVS data.
+    err = nvs_open("servo_state", NVS_READWRITE, &memory_handle);
+    if (err != ESP_OK) return err;
+    memory_ready = true;
+    uint32_t record = 0;
+    err = nvs_get_u32(memory_handle, "command", &record);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (err != ESP_OK) return err;
+    if (record > ENCODER_DETENTS_PER_REV && record != NVS_STOP_BIT) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    have_record = true;
+    last_record = record;
+    *stopped = record == NVS_STOP_BIT;
+    *position = *stopped ? 0 : (int)record;
+    return ESP_OK;
+}
+
+// Store stop and position together as one NVS key. Only write changed values.
+static bool position_memory_save(int position, bool stopped)
+{
+    if (!memory_ready) return false;
+    uint32_t record = stopped ? NVS_STOP_BIT : (uint32_t)position;
+    if (have_record && record == last_record) return true;
+    esp_err_t err = nvs_set_u32(memory_handle, "command", record);
+    if (err == ESP_OK) err = nvs_commit(memory_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS save failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    have_record = true;
+    last_record = record;
+    ESP_LOGI(TAG, "Saved command: detents=%d stop=%d", position, stopped);
+    return true;
+}
 
 static portMUX_TYPE encoder_lock = portMUX_INITIALIZER_UNLOCKED;
 static int position_detents = 0;
@@ -122,11 +176,11 @@ static int encoder_get_position(void)
     return position;
 }
 
-static void encoder_set_emergency(bool active)
+static void encoder_set_state(bool active, int position)
 {
     portENTER_CRITICAL(&encoder_lock);
     emergency_active = active;
-    position_detents = 0;
+    position_detents = active ? 0 : position;
     edge_accumulator = 0;
     previous_state = encoder_state();
     portEXIT_CRITICAL(&encoder_lock);
@@ -181,21 +235,30 @@ static int position_to_pulse(int detents)
            detents * (SERVO_MAX_US - SERVO_MIN_US) / ENCODER_DETENTS_PER_REV;
 }
 
-static void draw_display(int position, bool stopped)
+static void draw_display(int position, bool stopped, int remembered)
 {
     char line[32];
     unsigned angle = (unsigned)((position * SERVO_TRAVEL_DEG + ENCODER_DETENTS_PER_REV / 2) /
                                 ENCODER_DETENTS_PER_REV);
     snprintf(line, sizeof(line), "Servo: %3u deg", angle);
     lcd_write_line(0, line);
-    lcd_write_line(1, stopped ? "EMERGENCY STOP" :
-                              (position == 0 ? "ZERO - COMMAND" : "NORMAL - SET"));
+    if (stopped) {
+        lcd_write_line(1, "EMERGENCY STOP");
+    } else if (remembered >= 0) {
+        unsigned saved_angle = (unsigned)((remembered * SERVO_TRAVEL_DEG +
+            ENCODER_DETENTS_PER_REV / 2) / ENCODER_DETENTS_PER_REV);
+        snprintf(line, sizeof(line), "Saved: %3u deg", saved_angle);
+        lcd_write_line(1, line);
+    } else {
+        lcd_write_line(1, position == 0 ? "ZERO - COMMAND" : "NORMAL - SET");
+    }
 }
 
-static void publish_display(int position, bool stopped)
+static void publish_display(int position, bool stopped, int remembered)
 {
     if (display_queue != NULL) {
-        display_state_t state = { .position = position, .stopped = stopped };
+        display_state_t state = { .position = position, .stopped = stopped,
+                                  .remembered = remembered };
         xQueueOverwrite(display_queue, &state);
     }
 }
@@ -212,11 +275,11 @@ static void lcd_task(void *arg)
         return;
     }
     ESP_LOGI("lcd", "LCD init sequence sent (not a hardware acknowledgement)");
-    display_state_t state = {0};
+    display_state_t state = { .remembered = -1 };
     for (;;) {
         // Refresh periodically even when the knob is idle.
         xQueueReceive(display_queue, &state, pdMS_TO_TICKS(1000));
-        draw_display(state.position, state.stopped);
+        draw_display(state.position, state.stopped, state.remembered);
     }
 }
 
@@ -250,10 +313,29 @@ void app_main(void)
 
     bool raw_pressed = gpio_get_level(ENCODER_SW_GPIO) == 0;
     bool stable_pressed = raw_pressed;
-    bool stopped = raw_pressed;
+    int saved_position = 0;
+    bool saved_stop = false;
+    esp_err_t memory_err = position_memory_init(&saved_position, &saved_stop);
+    if (memory_err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS load failed: %s; starting stopped",
+                 esp_err_to_name(memory_err));
+    }
+    bool stopped = raw_pressed || saved_stop || memory_err != ESP_OK;
     TickType_t raw_changed = xTaskGetTickCount();
-    encoder_set_emergency(stopped);
-    if (stopped) {
+
+    // Default: remember the old command without reapplying heat at boot.
+    int initial_position = (!stopped && BENCH_RESTORE_ON_BOOT) ? saved_position : 0;
+    int remembered = (!stopped && have_record && !BENCH_RESTORE_ON_BOOT)
+                     ? saved_position : -1;
+    encoder_set_state(stopped, initial_position);
+    servo_write_us(position_to_pulse(initial_position));
+    bool save_pending = false;
+    if (stopped && (raw_pressed || memory_err != ESP_OK)) {
+        save_pending = !position_memory_save(0, true);
+    }
+    ESP_LOGI(TAG, "Stored detents=%d, startup detents=%d, stop=%d",
+             saved_position, initial_position, stopped);
+    if (raw_pressed) {
         ESP_LOGW(TAG, "SW GPIO27 LOW at boot: stop latched. Release, then press again to clear.");
     }
     ESP_LOGI(TAG, "Encoder ready: CLK=32 DT=33 SW=27");
@@ -264,7 +346,7 @@ void app_main(void)
     if (display_queue == NULL) {
         ESP_LOGE(TAG, "LCD queue allocation failed; continuing without LCD");
     } else {
-        publish_display(0, stopped);
+        publish_display(initial_position, stopped, remembered);
         if (xTaskCreate(lcd_task, "lcd", 3072, NULL, 1, NULL) != pdPASS) {
             ESP_LOGE(TAG, "LCD task creation failed; continuing without LCD");
             vQueueDelete(display_queue);
@@ -273,7 +355,7 @@ void app_main(void)
     }
 
     vTaskPrioritySet(NULL, 2);
-    int last_position = 0;
+    int last_position = initial_position;
     TickType_t last_log = xTaskGetTickCount();
     ESP_LOGI(TAG, "Control loop ready");
 
@@ -292,7 +374,7 @@ void app_main(void)
             stable_pressed = raw_pressed;
             if (stable_pressed) {
                 stopped = !stopped;
-                encoder_set_emergency(stopped);
+                encoder_set_state(stopped, 0);
                 servo_write_us(SERVO_MIN_US);
                 state_changed = true;
                 ESP_LOGI(TAG, "Stop %s; command reset to zero",
@@ -303,11 +385,16 @@ void app_main(void)
         int position = stopped ? 0 : encoder_get_position();
         if (state_changed || position != last_position) {
             servo_write_us(position_to_pulse(position));
-            publish_display(position, stopped);
+            remembered = -1;
+            publish_display(position, stopped, remembered);
             last_position = position;
+            save_pending = !position_memory_save(position, stopped);
         }
 
         if ((now - last_log) >= delay_ticks(LOG_INTERVAL_MS)) {
+            if (save_pending && memory_ready) {
+                save_pending = !position_memory_save(last_position, stopped);
+            }
             ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu dial=%d deg servo_est=%d deg PWM=%d us stop=%s",
                      gpio_get_level(ENCODER_A_GPIO),
                      gpio_get_level(ENCODER_B_GPIO),

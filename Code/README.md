@@ -43,7 +43,12 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 
 ## Behaviour
 
-- Boot commands minimum PWM (544us) and resets logical position to 0.
+- Boot commands minimum PWM (544us). NVS remembers the last commanded detent and emergency latch.
+  By default, the previous command is shown on the LCD, but is not automatically reapplied.
+  Rotate the encoder to choose a new setting from zero. A stored stop remains latched.
+- The BENCH_RESTORE_ON_BOOT flag in main.c is disabled by default. Only for a physically
+  disconnected, unloaded test servo, setting it to 1 restores the saved command at boot.
+  Never enable this on an operating heating appliance.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
 - LCD shows nominal servo command angle (0–180 degrees by default). This is not measured feedback. Serial logs report both angles.
@@ -55,7 +60,8 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 - LCD displays nominal commanded servo angle, not temperature or verified shaft angle.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
-  Power loss clears the software latch and may leave the physical shaft in place.
+  NVS saves the software latch across normal power cycles, but an interrupted or failed
+  write may leave an earlier record. Loss of power may leave the physical shaft in place.
   Never rely on this as a real burner shutdown mechanism.
 - The SG90 test pulse range is 544–2400us (Arduino Servo library defaults).
   These are not guaranteed safe endpoints for every clone. Test unloaded; if
@@ -64,6 +70,16 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
   endpoints in small increments. A standard SG90/MG996R cannot
   physically rotate 360 degrees without an appropriate transmission. Verify
   endpoints unloaded; do not force the servo against its mechanical stops.
+
+## Position memory
+
+NVS stores the commanded detent and stop state in one integer key, servo_state/command.
+A changed command is committed to flash immediately; unchanged values are not rewritten.
+If a commit fails, the firmware logs the error and retries once per second while NVS is
+available. The most recent command can be lost if power is cut before the commit finishes.
+A flash erase removes saved data. NVS initialization/read failures start in stop mode;
+the firmware never automatically erases the partition. NVS includes wear leveling, but
+flash endurance is finite. This is command memory, not actual shaft feedback.
 
 ## Build
 
