@@ -67,3 +67,24 @@ pio run -d Code -t upload
 pio device monitor -d Code
 ```
 COM8 is retained; change upload_port if necessary.
+
+## Diagnostics
+
+The controller prints boot stages and one status line per second at 115200 baud.
+The LCD runs in a separate task using a one-element FreeRTOS queue; no LCD
+operation blocks the control loop. The LCD initialization message only means
+that the write sequence was sent, since RW is tied to GND.
+
+- SW should read 1 released, 0 pressed. A LOW at boot latches the stop.
+  Release it, then press again to clear. If the button stays LOW, temporarily
+  disconnect SW for an unloaded bench test; GPIO27's pull-up should read 1.
+- Turn encoder: edges should increase; angle changes after valid quadrature
+  detents. If edges are flat, inspect CLK/DT wiring and common ground.
+- If PWM changes but the servo does not move, inspect servo power/signal.
+- If the boot banner repeats or a brownout appears, use a separate servo supply.
+- If LCD is blank, check pin 1 GND, pin 2 rated supply, pin 3 contrast, pin 5
+  grounded RW, and the pin 11–14 data order. Backlight alone is not proof
+  the controller is powered. With typical 5V LCDs, start with VO near GND
+  and adjust. Verify LCD logic voltage compatibility before wiring.
+- LCD updates once per second while idle as well as on state changes.
+- Display shows commands only; it cannot verify physical shutdown.

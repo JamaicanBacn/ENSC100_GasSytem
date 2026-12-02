@@ -1,6 +1,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "lcd.h"
+#include "esp_log.h"
+#include "freertos/queue.h"
 #include <stdio.h>
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -15,6 +17,14 @@
 #define ENCODER_SW_GPIO        GPIO_NUM_27
 #define SWITCH_DEBOUNCE_MS     30
 #define LOOP_MS                10
+#define LOG_INTERVAL_MS        1000
+
+static const char *TAG = "controller";
+typedef struct {
+    int position;
+    bool stopped;
+} display_state_t;
+static QueueHandle_t display_queue;
 
 #define ENCODER_DETENTS_PER_REV 20
 #define EDGES_PER_DETENT       4
@@ -32,6 +42,7 @@ static int position_detents = 0;
 static int edge_accumulator = 0;
 static uint8_t previous_state;
 static bool emergency_active = false;
+static uint32_t encoder_edges = 0;
 
 // Index: previous AB state in bits 3:2, current AB state in bits 1:0.
 static const int8_t quadrature_table[16] = {
@@ -51,6 +62,7 @@ static void encoder_isr(void *arg)
 {
     (void)arg;
     portENTER_CRITICAL_ISR(&encoder_lock);
+    encoder_edges++;
     uint8_t state = encoder_state();
     uint8_t old = previous_state;
     previous_state = state;
@@ -88,12 +100,13 @@ static void encoder_init(void)
         .intr_type = GPIO_INTR_DISABLE,
     };
     ESP_ERROR_CHECK(gpio_config(&config));
-    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    previous_state = encoder_state();
+    esp_err_t err = gpio_install_isr_service(0);
+    if (err != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(err);
     ESP_ERROR_CHECK(gpio_isr_handler_add(ENCODER_A_GPIO, encoder_isr, NULL));
     ESP_ERROR_CHECK(gpio_isr_handler_add(ENCODER_B_GPIO, encoder_isr, NULL));
     ESP_ERROR_CHECK(gpio_set_intr_type(ENCODER_A_GPIO, GPIO_INTR_ANYEDGE));
     ESP_ERROR_CHECK(gpio_set_intr_type(ENCODER_B_GPIO, GPIO_INTR_ANYEDGE));
-    previous_state = encoder_state();
     ESP_ERROR_CHECK(gpio_intr_enable(ENCODER_A_GPIO));
     ESP_ERROR_CHECK(gpio_intr_enable(ENCODER_B_GPIO));
 }
@@ -165,7 +178,7 @@ static int position_to_pulse(int detents)
            detents * (SERVO_MAX_US - SERVO_MIN_US) / ENCODER_DETENTS_PER_REV;
 }
 
-static void display_state(int position, bool stopped)
+static void draw_display(int position, bool stopped)
 {
     char line[32];
     unsigned angle = (unsigned)(position * MAX_POSITION_DEG /
@@ -173,27 +186,90 @@ static void display_state(int position, bool stopped)
     snprintf(line, sizeof(line), "Heat: %3u deg", angle);
     lcd_write_line(0, line);
     lcd_write_line(1, stopped ? "EMERGENCY STOP" :
-                              (position == 0 ? "OFF - COMMAND" : "NORMAL - SET"));
+                              (position == 0 ? "ZERO - COMMAND" : "NORMAL - SET"));
+}
+
+static void publish_display(int position, bool stopped)
+{
+    if (display_queue != NULL) {
+        display_state_t state = { .position = position, .stopped = stopped };
+        xQueueOverwrite(display_queue, &state);
+    }
+}
+
+static void lcd_task(void *arg)
+{
+    (void)arg;
+    ESP_LOGI("lcd", "Initializing LCD on RS=19 E=21 D4-D7=22,23,25,26");
+    esp_err_t result = lcd_init();
+    if (result != ESP_OK) {
+        ESP_LOGE("lcd", "LCD GPIO init failed: %s; motor control remains active",
+                 esp_err_to_name(result));
+        vTaskDelete(NULL);
+        return;
+    }
+    ESP_LOGI("lcd", "LCD init sequence sent (not a hardware acknowledgement)");
+    display_state_t state = {0};
+    for (;;) {
+        // Refresh periodically even when the knob is idle.
+        xQueueReceive(display_queue, &state, pdMS_TO_TICKS(1000));
+        draw_display(state.position, state.stopped);
+    }
+}
+
+static uint32_t get_encoder_edges(void)
+{
+    portENTER_CRITICAL(&encoder_lock);
+    uint32_t edges = encoder_edges;
+    portEXIT_CRITICAL(&encoder_lock);
+    return edges;
+}
+
+static TickType_t delay_ticks(unsigned ms)
+{
+    TickType_t ticks = pdMS_TO_TICKS(ms);
+    return ticks > 0 ? ticks : 1;
 }
 
 void app_main(void)
 {
+    ESP_LOGI(TAG, "Boot: encoder/servo/LCD bench controller");
     servo_init();
     servo_write_us(SERVO_MIN_US);
+    ESP_LOGI(TAG, "PWM active on GPIO18, startup command %d us", SERVO_MIN_US);
+
     switch_init();
-    vTaskDelay(pdMS_TO_TICKS(STARTUP_SETTLE_MS));
+    vTaskDelay(delay_ticks(STARTUP_SETTLE_MS));
     encoder_init();
 
-    // A button held at startup enters the stopped state.
     bool raw_pressed = gpio_get_level(ENCODER_SW_GPIO) == 0;
     bool stable_pressed = raw_pressed;
     bool stopped = raw_pressed;
     TickType_t raw_changed = xTaskGetTickCount();
     encoder_set_emergency(stopped);
+    if (stopped) {
+        ESP_LOGW(TAG, "SW GPIO27 LOW at boot: stop latched. Release, then press again to clear.");
+    }
+    ESP_LOGI(TAG, "Encoder ready: CLK=32 DT=33 SW=27");
 
-    lcd_init();
-    display_state(0, stopped);
+    // LCD never runs in the servo control loop. The one-item mailbox
+    // always contains the newest command, and never blocks the controller.
+    display_queue = xQueueCreate(1, sizeof(display_state_t));
+    if (display_queue == NULL) {
+        ESP_LOGE(TAG, "LCD queue allocation failed; continuing without LCD");
+    } else {
+        publish_display(0, stopped);
+        if (xTaskCreate(lcd_task, "lcd", 3072, NULL, 1, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "LCD task creation failed; continuing without LCD");
+            vQueueDelete(display_queue);
+            display_queue = NULL;
+        }
+    }
+
+    vTaskPrioritySet(NULL, 2);
     int last_position = 0;
+    TickType_t last_log = xTaskGetTickCount();
+    ESP_LOGI(TAG, "Control loop ready");
 
     while (1) {
         bool sample = gpio_get_level(ENCODER_SW_GPIO) == 0;
@@ -206,28 +282,35 @@ void app_main(void)
         }
 
         if (raw_pressed != stable_pressed &&
-            (now - raw_changed) >= pdMS_TO_TICKS(SWITCH_DEBOUNCE_MS)) {
+            (now - raw_changed) >= delay_ticks(SWITCH_DEBOUNCE_MS)) {
             stable_pressed = raw_pressed;
             if (stable_pressed) {
-                // First press latches stop. A separate press clears it at zero.
                 stopped = !stopped;
                 encoder_set_emergency(stopped);
                 servo_write_us(SERVO_MIN_US);
                 state_changed = true;
-                printf("Emergency stop: %s\n", stopped ? "ACTIVE" : "CLEARED");
+                ESP_LOGI(TAG, "Stop %s; command reset to zero",
+                         stopped ? "ACTIVE" : "CLEARED");
             }
         }
 
         int position = stopped ? 0 : encoder_get_position();
         if (state_changed || position != last_position) {
             servo_write_us(position_to_pulse(position));
-            display_state(position, stopped);
-            printf("Command: %d deg | Stop: %s\n",
-                   position * MAX_POSITION_DEG / ENCODER_DETENTS_PER_REV,
-                   stopped ? "ACTIVE" : "CLEAR");
+            publish_display(position, stopped);
             last_position = position;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(LOOP_MS) > 0 ? pdMS_TO_TICKS(LOOP_MS) : 1);
+        if ((now - last_log) >= delay_ticks(LOG_INTERVAL_MS)) {
+            ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu angle=%d PWM=%d us stop=%s",
+                     gpio_get_level(ENCODER_A_GPIO),
+                     gpio_get_level(ENCODER_B_GPIO),
+                     gpio_get_level(ENCODER_SW_GPIO),
+                     (unsigned long)get_encoder_edges(),
+                     position * MAX_POSITION_DEG / ENCODER_DETENTS_PER_REV,
+                     position_to_pulse(position), stopped ? "ON" : "OFF");
+            last_log = now;
+        }
+        vTaskDelay(delay_ticks(LOOP_MS));
     }
 }
