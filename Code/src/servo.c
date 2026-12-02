@@ -1,5 +1,6 @@
 #include "servo.h"
 #include <stdint.h>
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "position.h"
 

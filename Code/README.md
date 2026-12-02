@@ -81,24 +81,23 @@ A flash erase removes saved data. NVS initialization/read failures start in stop
 the firmware never automatically erases the partition. NVS includes wear leveling, but
 flash endurance is finite. This is command memory, not actual shaft feedback.
 
-## ESP-NOW stop input
+## ESP-NOW receiver module
 
-The receiver uses ESP-NOW in Wi-Fi station mode on channel 1. Configure the
-second ESP32 for the same channel and add the broadcast peer
-`FF:FF:FF:FF:FF:FF`. Send the four raw bytes below, without a string terminator.
+The receiver in `src/esp_now_stop.c` is idle. The controller uses the local
+button and the stop latch stored in NVS. This firmware leaves the Wi-Fi radio off
+and requires only the controller board.
+
+The receiver's current bench protocol uses Wi-Fi station mode on channel 1
+and the broadcast address `FF:FF:FF:FF:FF:FF`. It expects four raw bytes.
 
 | Switch state | Payload (hex) |
 |---|---|
 | Stop asserted | `45 53 01 01` |
 | Switch released | `45 53 01 00` |
 
-A stop packet latches the controller at zero and is persisted like a local
-stop. A release packet only allows a subsequent local button press to clear
-the latch at zero. The sender should repeat its current state to tolerate
-packet loss. A received assertion remains in effect until a release arrives.
-The local button is available before the first packet if the radio initialized
-successfully. Radio initialization failure starts the controller stopped and
-requires a reboot to retry initialization.
+The module retains the last reported switch state and records any stop
+assertion until it is polled. The controller currently has no packet-driven
+stop or reset path.
 
 This bench protocol uses unencrypted broadcasts and does not verify sender
 identity or detect a missing sender. Keep the servo unloaded and disconnected

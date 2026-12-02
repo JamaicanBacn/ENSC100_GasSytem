@@ -2,7 +2,6 @@
 #include "display.h"
 #include "encoder.h"
 #include "esp_log.h"
-#include "esp_now_stop.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "position.h"
@@ -42,12 +41,7 @@ void controller_run(void)
         ESP_LOGE(TAG, "NVS load failed: %s", esp_err_to_name(memory_err));
     }
 
-    esp_err_t radio_err = esp_now_stop_init();
-    if (radio_err != ESP_OK) {
-        ESP_LOGE(TAG, "ESP-NOW initialization failed: %s", esp_err_to_name(radio_err));
-    }
-
-    bool stopped = held_at_boot || saved_stop || memory_err != ESP_OK || radio_err != ESP_OK;
+    bool stopped = held_at_boot || saved_stop || memory_err != ESP_OK;
     int position = !stopped && BENCH_RESTORE_ON_BOOT ? saved_position : 0;
     int remembered = !stopped && have_saved_command && !BENCH_RESTORE_ON_BOOT
                      ? saved_position : -1;
@@ -63,21 +57,9 @@ void controller_run(void)
     ESP_LOGI(TAG, "Control loop ready: detents=%d stop=%d", position, stopped);
 
     for (;;) {
-        bool pressed = stop_button_pressed_event();
-        esp_now_stop_state_t remote = esp_now_stop_poll();
-
-        // Remote assertions win over a simultaneous local press. Release
-        // only permits the operator to clear the latched stop locally.
-        bool next_stop = stopped;
-        if (remote.active || remote.asserted) {
-            next_stop = true;
-        } else if (pressed && radio_err == ESP_OK) {
-            next_stop = !stopped;
-        }
-
-        bool stop_changed = next_stop != stopped;
+        bool stop_changed = stop_button_pressed_event();
         if (stop_changed) {
-            stopped = next_stop;
+            stopped = !stopped;
             encoder_set_state(stopped, 0);
         }
 
