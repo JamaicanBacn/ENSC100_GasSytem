@@ -1,4 +1,6 @@
 #include <stdint.h>
+#include <stdbool.h>
+#include "lcd.h"
 #include <stdio.h>
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -10,6 +12,9 @@
 #define SERVO_GPIO             GPIO_NUM_18
 #define ENCODER_A_GPIO         GPIO_NUM_32
 #define ENCODER_B_GPIO         GPIO_NUM_33
+#define ENCODER_SW_GPIO        GPIO_NUM_27
+#define SWITCH_DEBOUNCE_MS     30
+#define LOOP_MS                10
 
 #define ENCODER_DETENTS_PER_REV 20
 #define EDGES_PER_DETENT       4
@@ -26,6 +31,7 @@ static portMUX_TYPE encoder_lock = portMUX_INITIALIZER_UNLOCKED;
 static int position_detents = 0;
 static int edge_accumulator = 0;
 static uint8_t previous_state;
+static bool emergency_active = false;
 
 // Index: previous AB state in bits 3:2, current AB state in bits 1:0.
 static const int8_t quadrature_table[16] = {
@@ -49,8 +55,8 @@ static void encoder_isr(void *arg)
     uint8_t old = previous_state;
     previous_state = state;
 
-    // Both inputs changing at once is not a valid quadrature transition.
-    if ((old ^ state) == 3) {
+    // Track input state, but discard all movement during a stop.
+    if (emergency_active || (old ^ state) == 3) {
         edge_accumulator = 0;
     } else {
         edge_accumulator += ENCODER_DIRECTION *
@@ -100,6 +106,28 @@ static int encoder_get_position(void)
     return position;
 }
 
+static void encoder_set_emergency(bool active)
+{
+    portENTER_CRITICAL(&encoder_lock);
+    emergency_active = active;
+    position_detents = 0;
+    edge_accumulator = 0;
+    previous_state = encoder_state();
+    portEXIT_CRITICAL(&encoder_lock);
+}
+
+static void switch_init(void)
+{
+    gpio_config_t config = {
+        .pin_bit_mask = 1ULL << ENCODER_SW_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&config));
+}
+
 static void servo_init(void)
 {
     ledc_timer_config_t timer = {
@@ -137,31 +165,69 @@ static int position_to_pulse(int detents)
            detents * (SERVO_MAX_US - SERVO_MIN_US) / ENCODER_DETENTS_PER_REV;
 }
 
+static void display_state(int position, bool stopped)
+{
+    char line[32];
+    unsigned angle = (unsigned)(position * MAX_POSITION_DEG /
+                                ENCODER_DETENTS_PER_REV);
+    snprintf(line, sizeof(line), "Heat: %3u deg", angle);
+    lcd_write_line(0, line);
+    lcd_write_line(1, stopped ? "EMERGENCY STOP" :
+                              (position == 0 ? "OFF - COMMAND" : "NORMAL - SET"));
+}
+
 void app_main(void)
 {
     servo_init();
-
-    // Command the calibrated minimum on boot. This is not verified homing.
     servo_write_us(SERVO_MIN_US);
-    printf("Startup: commanding minimum servo position (%d us)\n", SERVO_MIN_US);
+    switch_init();
     vTaskDelay(pdMS_TO_TICKS(STARTUP_SETTLE_MS));
-
     encoder_init();
+
+    // A button held at startup enters the stopped state.
+    bool raw_pressed = gpio_get_level(ENCODER_SW_GPIO) == 0;
+    bool stable_pressed = raw_pressed;
+    bool stopped = raw_pressed;
+    TickType_t raw_changed = xTaskGetTickCount();
+    encoder_set_emergency(stopped);
+
+    lcd_init();
+    display_state(0, stopped);
     int last_position = 0;
-    printf("Encoder ready: 0 degrees requested, range 0-%d degrees\n",
-           MAX_POSITION_DEG);
 
     while (1) {
-        int position = encoder_get_position();
+        bool sample = gpio_get_level(ENCODER_SW_GPIO) == 0;
+        TickType_t now = xTaskGetTickCount();
+        bool state_changed = false;
 
-        if (position != last_position) {
-            int pulse = position_to_pulse(position);
-            servo_write_us(pulse);
-            printf("Requested: %d deg | Detents: %d/%d | PWM: %d us\n",
+        if (sample != raw_pressed) {
+            raw_pressed = sample;
+            raw_changed = now;
+        }
+
+        if (raw_pressed != stable_pressed &&
+            (now - raw_changed) >= pdMS_TO_TICKS(SWITCH_DEBOUNCE_MS)) {
+            stable_pressed = raw_pressed;
+            if (stable_pressed) {
+                // First press latches stop. A separate press clears it at zero.
+                stopped = !stopped;
+                encoder_set_emergency(stopped);
+                servo_write_us(SERVO_MIN_US);
+                state_changed = true;
+                printf("Emergency stop: %s\n", stopped ? "ACTIVE" : "CLEARED");
+            }
+        }
+
+        int position = stopped ? 0 : encoder_get_position();
+        if (state_changed || position != last_position) {
+            servo_write_us(position_to_pulse(position));
+            display_state(position, stopped);
+            printf("Command: %d deg | Stop: %s\n",
                    position * MAX_POSITION_DEG / ENCODER_DETENTS_PER_REV,
-                   position, ENCODER_DETENTS_PER_REV, pulse);
+                   stopped ? "ACTIVE" : "CLEAR");
             last_position = position;
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+
+        vTaskDelay(pdMS_TO_TICKS(LOOP_MS) > 0 ? pdMS_TO_TICKS(LOOP_MS) : 1);
     }
 }

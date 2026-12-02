@@ -1,51 +1,66 @@
-# Rotary encoder / servo bench test
+# Encoder / servo / LCD bench test
 
-ESP32 ESP-IDF PlatformIO project. The encoder replaces the potentiometer.
-Use only an unloaded positional servo or disconnected dummy mechanism, never
-a live stove. This is not an appliance safety controller.
+ESP32 ESP-IDF, PlatformIO. For an unloaded servo or disconnected dummy
+mechanism only. Not a safety-rated appliance controller.
 
 ## Wiring
 
-| Device | Terminal | Connection |
+| Device | Terminal | ESP32 connection |
 |---|---|---|
-| Mechanical quadrature encoder (EC11/KY-040 type) | A / CLK | GPIO32 |
+| Encoder | A / CLK | GPIO32 |
 | Encoder | B / DT | GPIO33 |
-| Encoder | Common / GND | GND |
-| Encoder module (if powered) | + | 3.3V |
-| Servo | Signal (orange/yellow) | GPIO18 |
-| Servo | Red | Separate regulated supply rated for the servo |
+| Encoder | SW | GPIO27 |
+| Encoder | GND | GND |
+| Encoder module | + | 3.3V |
+| Servo | Signal | GPIO18 |
+| Servo | Red | Separate regulated supply rated for servo |
 | Servo | Brown/black | Common GND |
 
-Use 3.3V encoder logic only. SW is unused. Join the servo supply ground to ESP32
-ground. Do not power the servo from the ESP32 3.3V pin.
+LCD assumes a standard HD44780-compatible 16x2 display with 16-pin header.
+Check labels/datasheet before wiring; the header alone does not identify voltage.
+
+| LCD pin | Name | Connection |
+|---|---|---|
+| 1 | VSS | GND |
+| 2 | VDD | Rated LCD supply (typically 5V) |
+| 3 | VO | Contrast potentiometer wiper |
+| 4 | RS | GPIO19 |
+| 5 | RW | GND (write-only) |
+| 6 | E | GPIO21 |
+| 7–10 | D0–D3 | Unconnected |
+| 11 | D4 | GPIO22 |
+| 12 | D5 | GPIO23 |
+| 13 | D6 | GPIO25 |
+| 14 | D7 | GPIO26 |
+| 15 | A | Backlight supply through resistor if required |
+| 16 | K | GND |
+
+A contrast potentiometer connects across LCD supply and GND. A spare 1k pot
+can be used for a bench test. Verify the backlight current rating and onboard
+resistor before powering it. For 5V LCD logic, verify 3.3V input-high compatibility;
+if not specified, use a 74HCT/74AHCT level shifter powered at 5V. RW must remain
+grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 
 ## Behaviour
 
-On boot the servo is commanded to its calibrated minimum (1000us by default)
-and the software position is reset to zero. A 750ms settling delay precedes
-encoder initialization. The servo's actual position is not measured.
+- Boot commands minimum PWM (1000us) and resets logical position to 0.
+- Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
+- Requested angle is clamped to 0–360 degrees, not wrapped.
+- First debounced button press latches emergency stop and commands 0.
+- Rotation is discarded while stopped, even if the button is released.
+- A separate button press clears the stop at zero, without restoring old heat.
+- LCD displays commanded angle, not measured temperature or actual shaft angle.
+- If the encoder switch is held during initialization, start stopped.
+- No independent shaft feedback, verified homing or hardware emergency stop.
+  Power loss clears the software latch and may leave the physical shaft in place.
+  Never rely on this as a real burner shutdown mechanism.
+- The servo pulse range is 1000–2000us initially. A standard SG90/MG996R cannot
+  physically rotate 360 degrees without an appropriate transmission. Verify
+  endpoints unloaded; do not force the servo against its mechanical stops.
 
-Clockwise encoder detents increase the requested position and counterclockwise
-detents decrease it, within 0 to 360 logical degrees. Extra turns at a limit
-are discarded, not accumulated or wrapped. Turning back immediately reduces the
-position after one decoded detent. The encoder remains active while the servo
-moves. The physical encoder itself is not mechanically limited.
+## Build
 
-Default: 20 detents/revolution, four quadrature edges/detent. Change
-ENCODER_DETENTS_PER_REV and EDGES_PER_DETENT to match your hardware.
-Change ENCODER_DIRECTION to -1 if the direction is reversed.
-
-The 360-degree range is a logical command range, mapped onto the servo's
-calibrated pulse range (1000–2000us initially). An ordinary SG90/MG996R cannot
-physically turn 360 degrees by PWM alone. Do not widen pulse limits blindly.
-A continuous rotation servo is not a positional servo and is unsupported.
-Test unloaded and calibrate safe mechanical travel. No independent feedback
-or verified home switch is present. Startup movement is intentional on this
-bench rig and is not a safe automatic appliance reset.
-
-## Build and upload
-
-Open Code in PlatformIO or run from the repository root:
+From repository root:
 ```
 pio run -d Code
 pio run -d Code -t upload
