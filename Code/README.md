@@ -61,14 +61,15 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
   The LCD can show the saved command after the detector is ready. Manual movement starts at zero.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
-- LCD shows nominal servo command angle (0–180 degrees by default). This is not measured feedback. Serial logs report both angles.
+- LCD estimates servo travel from the measured endpoint span, about 160 degrees
+  on the current bench servo. The tilde marks an estimate. Serial logs include
+  the pulse command for calibration.
 - The PCA9685 starts at the minimum pulse after its oscillator initializes.
   The reported PWM pulse width is nominal and is rounded to a PCA9685 tick.
 - With the detector ready, the encoder button toggles the local stop latch. Rotation
   is discarded while stopped. Clearing a stop returns control at zero.
 - During a detector alarm, the encoder button sends a press to the detector.
   The detector owns its remote latch and the controller preserves the local latch separately.
-- LCD displays nominal commanded servo angle, not temperature or verified shaft angle.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
   NVS saves the software latch across normal power cycles, but an interrupted or failed
@@ -76,13 +77,34 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
   The PCA9685 can keep generating the last PWM command while it is powered
   during an ESP32 reset or loss of I²C communication.
   Never rely on this as a real burner shutdown mechanism.
-- The SG90 test pulse range is 544–2400us (Arduino Servo library defaults).
+- The bench pulse range is 544–2400us by default.
   These are not guaranteed safe endpoints for every clone. Test unloaded; if
   buzzing or binding occurs, disconnect power and narrow the pulse range.
   Start with the previously working 1000–2000us if uncertain, then widen
   endpoints in small increments. A standard SG90/MG996R cannot
   physically rotate 360 degrees without an appropriate transmission. Verify
   endpoints unloaded; do not force the servo against its mechanical stops.
+
+## Servo angle calibration
+
+Measure shaft travel from zero to full command with the servo unloaded. The
+LCD interpolates between those endpoints. The current bench measurement was
+about 160 degrees at 544–2400us. This measurement sets the display scale.
+To adjust physical travel, consult the servo's specified pulse range and
+test new endpoints in small steps. The minimum pulse also defines the
+controller's stop position.
+
+For a different measurement or pulse range, create the local file
+`components/servo_control/servo_calibration.local.h`, for example:
+
+```c
+#define SERVO_MIN_US 544
+#define SERVO_MAX_US 2400
+#define SERVO_MEASURED_TRAVEL_DEG 160
+```
+
+While measuring a new pulse range, use `SERVO_MEASURED_TRAVEL_DEG 0` to display
+command percentage. Rebuild the servo firmware after changing calibration.
 
 ## Position memory
 
@@ -148,10 +170,8 @@ that the write sequence was sent, since RW is tied to GND.
 - Boot logs include the reset reason and ESP-IDF uptime timestamps. If the boot
   banner repeats or a brownout appears, use a separate servo supply. If upload
   completes but boot is delayed, press EN once (not BOOT) and compare timestamps.
-- For more travel, consult the exact positional servo specifications and calibrate
-  safe pulse endpoints on an unloaded servo. Update SERVO_MIN_US, SERVO_MAX_US
-  and SERVO_TRAVEL_DEG together. Do not force a mechanical stop or assume a
-  continuous-rotation servo supports position commands.
+- For more travel, use the unloaded bench procedure in
+  [Servo angle calibration](#servo-angle-calibration).
 - If LCD is blank, check pin 1 GND, pin 2 rated supply, pin 3 contrast, pin 5
   grounded RW, and the pin 11–14 data order. Backlight alone is not proof
   the controller is powered. With typical 5V LCDs, start with VO near GND

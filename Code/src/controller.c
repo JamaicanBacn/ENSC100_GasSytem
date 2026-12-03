@@ -1,4 +1,5 @@
 #include "controller.h"
+#include <stdio.h>
 #include "display.h"
 #include "encoder.h"
 #include "esp_log.h"
@@ -31,10 +32,14 @@ static void command_servo(int position)
 
 static void log_status(encoder_sample_t encoder, int position, const char *stop_label)
 {
-    ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu dial=%d deg servo_est=%d deg PWM=%d us stop=%s",
+    char estimate[24] = "uncalibrated";
+    int angle = servo_angle(position);
+    if (angle >= 0) snprintf(estimate, sizeof(estimate), "%d deg", angle);
+
+    ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu dial=%d deg servo_est=%s PWM=%d us stop=%s",
              encoder.a, encoder.b, stop_button_level(), (unsigned long)encoder.edges,
              position * ENCODER_TRAVEL_DEG / ENCODER_DETENTS_PER_REV,
-             servo_angle(position), servo_pulse_us(position), stop_label ? stop_label : "OFF");
+             estimate, servo_pulse_us(position), stop_label ? stop_label : "OFF");
 }
 
 static const char *display_stop_label(const remote_stop_t *remote, uint64_t now, bool local_stop)

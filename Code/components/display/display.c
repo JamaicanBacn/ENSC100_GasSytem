@@ -5,6 +5,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "lcd.h"
+#include "position.h"
 #include "servo.h"
 
 typedef struct {
@@ -15,15 +16,26 @@ typedef struct {
 
 static QueueHandle_t display_queue;
 
+static void format_position(char *line, size_t size, const char *label, int position)
+{
+    int angle = servo_angle(position);
+    if (angle >= 0) {
+        snprintf(line, size, "%s:~%3d deg", label, angle);
+    } else {
+        int percent = position * 100 / ENCODER_DETENTS_PER_REV;
+        snprintf(line, size, "%s: %3d%% cmd", label, percent);
+    }
+}
+
 static void draw_display(int position, const char *stop_label, int remembered)
 {
     char line[32];
-    snprintf(line, sizeof(line), "Servo: %3d deg", servo_angle(position));
+    format_position(line, sizeof(line), "Servo", position);
     lcd_write_line(0, line);
     if (stop_label) {
         lcd_write_line(1, stop_label);
     } else if (remembered >= 0) {
-        snprintf(line, sizeof(line), "Saved: %3d deg", servo_angle(remembered));
+        format_position(line, sizeof(line), "Saved", remembered);
         lcd_write_line(1, line);
     } else {
         lcd_write_line(1, position == 0 ? "ZERO - COMMAND" : "NORMAL - SET");

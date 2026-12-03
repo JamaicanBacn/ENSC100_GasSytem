@@ -3,6 +3,7 @@
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
 #include "position.h"
+#include "servo_calibration.h"
 
 #if __has_include("driver/i2c_master.h")
 #include "driver/i2c_master.h"
@@ -34,9 +35,8 @@
 // Round 25 MHz / (4096 steps * 50 Hz) to 122 clocks per PWM tick.
 #define PCA9685_PRESCALE 121
 
-#define SERVO_MIN_US 544
-#define SERVO_MAX_US 2400
-#define SERVO_TRAVEL_DEG 180
+_Static_assert((SERVO_MAX_US * PCA9685_CLOCK_MHZ + (PCA9685_PRESCALE + 1) / 2) /
+               (PCA9685_PRESCALE + 1) < 4096, "Servo pulse must fit in a PCA9685 frame");
 
 #if HAVE_I2C_MASTER_DRIVER
 static i2c_master_dev_handle_t pwm_device;
@@ -124,9 +124,9 @@ int servo_pulse_us(int detents)
            detents * (SERVO_MAX_US - SERVO_MIN_US) / ENCODER_DETENTS_PER_REV;
 }
 
-// This is the nominal command angle. The bench rig has no shaft feedback.
 int servo_angle(int detents)
 {
-    return (detents * SERVO_TRAVEL_DEG + ENCODER_DETENTS_PER_REV / 2) /
+    if (SERVO_MEASURED_TRAVEL_DEG == 0) return -1;
+    return (detents * SERVO_MEASURED_TRAVEL_DEG + ENCODER_DETENTS_PER_REV / 2) /
            ENCODER_DETENTS_PER_REV;
 }
