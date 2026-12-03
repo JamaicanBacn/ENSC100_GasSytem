@@ -1,14 +1,24 @@
 #include "servo.h"
 #include <stdint.h>
 #include "driver/gpio.h"
-#include "driver/i2c_master.h"
 #include "esp_rom_sys.h"
 #include "position.h"
+
+#if __has_include("driver/i2c_master.h")
+#include "driver/i2c_master.h"
+#define HAVE_I2C_MASTER_DRIVER 1
+#else
+#include "driver/i2c.h"
+#include "freertos/FreeRTOS.h"
+#define HAVE_I2C_MASTER_DRIVER 0
+#endif
 
 #define PCA9685_SDA_GPIO GPIO_NUM_18
 #define PCA9685_SCL_GPIO GPIO_NUM_5
 #define PCA9685_ADDRESS 0x40
 #define PCA9685_CHANNEL 1
+#define I2C_PORT I2C_NUM_0
+#define I2C_CLOCK_HZ 100000
 #define I2C_TIMEOUT_MS 20
 
 #define PCA9685_MODE1 0x00
@@ -28,19 +38,31 @@
 #define SERVO_MAX_US 2400
 #define SERVO_TRAVEL_DEG 180
 
+#if HAVE_I2C_MASTER_DRIVER
 static i2c_master_dev_handle_t pwm_device;
+#endif
+
+static esp_err_t transmit(const uint8_t *message, size_t size)
+{
+#if HAVE_I2C_MASTER_DRIVER
+    return i2c_master_transmit(pwm_device, message, size, I2C_TIMEOUT_MS);
+#else
+    return i2c_master_write_to_device(I2C_PORT, PCA9685_ADDRESS, message, size,
+                                      pdMS_TO_TICKS(I2C_TIMEOUT_MS));
+#endif
+}
 
 static void write_register(uint8_t reg, uint8_t value)
 {
     const uint8_t message[] = {reg, value};
-    ESP_ERROR_CHECK(i2c_master_transmit(pwm_device, message, sizeof(message),
-                                       I2C_TIMEOUT_MS));
+    ESP_ERROR_CHECK(transmit(message, sizeof(message)));
 }
 
-void servo_init(void)
+static void init_i2c(void)
 {
+#if HAVE_I2C_MASTER_DRIVER
     const i2c_master_bus_config_t bus_config = {
-        .i2c_port = I2C_NUM_0,
+        .i2c_port = I2C_PORT,
         .sda_io_num = PCA9685_SDA_GPIO,
         .scl_io_num = PCA9685_SCL_GPIO,
         .clk_source = I2C_CLK_SRC_DEFAULT,
@@ -52,9 +74,24 @@ void servo_init(void)
     const i2c_device_config_t device_config = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = PCA9685_ADDRESS,
-        .scl_speed_hz = 100000,
+        .scl_speed_hz = I2C_CLOCK_HZ,
     };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &device_config, &pwm_device));
+#else
+    const i2c_config_t bus_config = {
+        .mode = I2C_MODE_MASTER,
+        .sda_io_num = PCA9685_SDA_GPIO,
+        .scl_io_num = PCA9685_SCL_GPIO,
+        .master.clk_speed = I2C_CLOCK_HZ,
+    };
+    ESP_ERROR_CHECK(i2c_param_config(I2C_PORT, &bus_config));
+    ESP_ERROR_CHECK(i2c_driver_install(I2C_PORT, I2C_MODE_MASTER, 0, 0, 0));
+#endif
+}
+
+void servo_init(void)
+{
+    init_i2c();
 
     // The prescaler can only change in sleep. Load the minimum command
     // before starting the oscillator so it is ready after an ESP32 reset.
@@ -78,7 +115,7 @@ esp_err_t servo_set_position(int detents)
         PCA9685_LED0_ON_L + 4 * PCA9685_CHANNEL,
         0, 0, (uint8_t)off_tick, (uint8_t)(off_tick >> 8),
     };
-    return i2c_master_transmit(pwm_device, message, sizeof(message), I2C_TIMEOUT_MS);
+    return transmit(message, sizeof(message));
 }
 
 int servo_pulse_us(int detents)
