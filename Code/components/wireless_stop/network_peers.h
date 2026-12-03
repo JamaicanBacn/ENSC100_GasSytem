@@ -4,8 +4,7 @@
 #include "network_peers.local.h"
 #endif
 
-// The local header supplies the two station MACs. A missing peer keeps the
-// servo inhibited.
+// The local header supplies the two station MACs for remote stop commands.
 #ifndef DETECTOR_MAC
 #define DETECTOR_MAC {0, 0, 0, 0, 0, 0}
 #endif

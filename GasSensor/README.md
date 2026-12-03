@@ -51,8 +51,9 @@ button components.
    ```
 
 4. Rebuild and upload both projects with the local header in place.
-   The controller displays `WAITING FOR GAS` until the configured detector
-   connects. This bench link uses unencrypted ESP-NOW unicast on channel 1.
+   The controller displays `MANUAL - NO LINK` until the configured detector
+   connects, unless a stop is already latched. This bench link uses unencrypted
+   ESP-NOW unicast on channel 1.
 
 Both projects use the ESP-IDF components supplied by PlatformIO's
 `espressif32` platform. The initial platform and toolchain download may
@@ -80,7 +81,8 @@ prints raw sensor readings. Open that sketch by itself to use it for calibration
   the remote latch. An independent local stop on the servo remains latched.
 - The detector saves the alarm latch in NVS. Rebooting during a measured alarm
   requires another acknowledgment and a fresh clear window. Unplugging the
-  detector causes the servo to show `GAS LINK LOST` after 3.5 seconds and command zero.
+  detector leaves the servo in manual control if no stop is active. An active
+  stop remains latched and displays `STOP - NO LINK` after 3.5 seconds.
 
 ## Simulate the two-board link
 

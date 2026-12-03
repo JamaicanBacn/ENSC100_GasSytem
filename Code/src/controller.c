@@ -20,17 +20,18 @@
 
 static const char *TAG = "controller";
 
-static void command_servo(int position)
+static void command_servo(int position, bool remote_stop)
 {
     esp_err_t err = servo_set_position(position);
     if (err != ESP_OK) {
         // Require a local clear after reboot if the PWM command could not be applied.
-        position_memory_save(0, true);
+        position_memory_save(0, true, remote_stop);
         ESP_ERROR_CHECK(err);
     }
 }
 
-static void log_status(encoder_sample_t encoder, int position, const char *stop_label)
+static void log_status(encoder_sample_t encoder, int position, bool stopped,
+                       const char *status_label)
 {
     char estimate[24] = "uncalibrated";
     int angle = servo_angle(position);
@@ -39,23 +40,24 @@ static void log_status(encoder_sample_t encoder, int position, const char *stop_
     ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu dial=%d deg servo_est=%s PWM=%d us stop=%s",
              encoder.a, encoder.b, stop_button_level(), (unsigned long)encoder.edges,
              position * ENCODER_TRAVEL_DEG / ENCODER_DETENTS_PER_REV,
-             estimate, servo_pulse_us(position), stop_label ? stop_label : "OFF");
+             estimate, servo_pulse_us(position), stopped ? status_label : "OFF");
 }
 
-static const char *display_stop_label(const remote_stop_t *remote, uint64_t now, bool local_stop)
+static const char *display_status_label(const remote_stop_t *remote, uint64_t now, bool local_stop)
 {
+    if (local_stop && !remote->latched) return "EMERGENCY STOP";
     if (!remote_stop_live(remote, now)) {
-        return remote->snapshot.session ? "GAS LINK LOST" : "WAITING FOR GAS";
+        return remote->latched ? "STOP - NO LINK" : "MANUAL - NO LINK";
     }
 
     switch (remote->snapshot.phase) {
-    case STOP_WARMING: return "GAS WARMING UP";
+    case STOP_WARMING: return remote->latched ? "STOP - WARMUP" : "MANUAL - WARMUP";
     case STOP_TEST: return "TEST STOP";
     case STOP_GAS: return "GAS - PRESS ACK";
     case STOP_ACKNOWLEDGED: return "GAS ACK - WAIT";
     case STOP_RESET_READY: return "GAS RESET READY";
     case STOP_FAULT: return "GAS SENSOR FAULT";
-    case STOP_READY: return local_stop ? "EMERGENCY STOP" : NULL;
+    case STOP_READY: return NULL;
     }
 
     return "GAS LINK FAULT";
@@ -63,33 +65,31 @@ static const char *display_stop_label(const remote_stop_t *remote, uint64_t now,
 
 void controller_run(void)
 {
-    // Hold the minimum command until a live detector reports ready.
+    // Always start at zero. Movement is gated by the persisted stop latches.
     servo_init();
     bool held_at_boot = stop_button_init();
     encoder_init();
 
-    int saved_position;
-    bool saved_stop;
-    bool have_saved_command;
-    esp_err_t memory_err = position_memory_init(&saved_position, &saved_stop,
-                                                &have_saved_command);
+    position_record_t saved;
+    esp_err_t memory_err = position_memory_init(&saved);
     if (memory_err != ESP_OK) {
         ESP_LOGE(TAG, "NVS load failed: %s", esp_err_to_name(memory_err));
     }
-    bool local_stop = held_at_boot || saved_stop || memory_err != ESP_OK;
-    bool save_pending = local_stop && !saved_stop && !position_memory_save(0, true);
+    bool local_stop = held_at_boot || saved.local_stop || memory_err != ESP_OK;
+    remote_stop_t remote = {.latched = saved.remote_stop};
+    bool save_pending = local_stop && !saved.local_stop &&
+                        !position_memory_save(0, true, remote.latched);
+    bool stopped = local_stop || remote.latched;
+    encoder_set_state(stopped, 0);
 
     const uint8_t peer[6] = DETECTOR_MAC;
     esp_err_t radio_err = esp_now_stop_init(peer);
     if (radio_err != ESP_OK) ESP_LOGE(TAG, "ESP-NOW: %s", esp_err_to_name(radio_err));
 
-    remote_stop_t remote = {0};
-    bool stopped = true;
     int position = 0;
-    int remembered = !local_stop && have_saved_command ? saved_position : -1;
-    const char *stop_label = display_stop_label(&remote, 0, local_stop);
-    encoder_set_state(true, 0);
-    display_start(position, stop_label, remembered);
+    int remembered = !stopped && saved.has_record ? saved.position : -1;
+    const char *status_label = display_status_label(&remote, 0, local_stop);
+    display_start(position, status_label, remembered);
 
     uint64_t last_log = (uint64_t)(esp_timer_get_time() / 1000);
     const TickType_t period = (LOOP_MS * configTICK_RATE_HZ + 999) / 1000;
@@ -99,17 +99,22 @@ void controller_run(void)
     for (;;) {
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         stop_message_t incoming;
+        bool was_remote_stop = remote.latched;
         bool receipt_due = esp_now_stop_receive(&incoming) &&
                            remote_stop_accept(&remote, incoming, now) &&
                            incoming.kind == STOP_UPDATE;
 
         bool local_changed = false;
-        if (stop_button_pressed_event() && !remote_stop_press(&remote, now)) {
-            local_stop = !local_stop;
-            local_changed = true;
+        if (stop_button_pressed_event()) {
+            if (remote.latched) {
+                remote_stop_press(&remote, now);
+            } else {
+                local_stop = !local_stop;
+                local_changed = true;
+            }
         }
 
-        bool next_stop = local_stop || remote_stop_inhibits(&remote, now);
+        bool next_stop = local_stop || remote.latched;
         bool stop_changed = next_stop != stopped;
         if (stop_changed) {
             stopped = next_stop;
@@ -122,32 +127,32 @@ void controller_run(void)
         bool position_changed = next_position != position;
         if (stop_changed || position_changed) {
             position = next_position;
-            command_servo(position);
+            command_servo(position, remote.latched);
         }
 
-        // Reply only after the new state has made it through the controller.
-        if (receipt_due) {
+        // Persist remote and local stops independently, including during link loss.
+        if (position_changed || local_changed || was_remote_stop != remote.latched) {
+            remembered = -1;
+            save_pending = !position_memory_save(position, local_stop, remote.latched);
+        }
+
+        // Acknowledge only after applying the command and saving any latch change.
+        if (receipt_due && !save_pending) {
             incoming.kind = STOP_RECEIPT;
             esp_now_stop_send(incoming);
         }
         stop_message_t button;
         if (remote_stop_next_button(&remote, now, &button)) esp_now_stop_send(button);
 
-        // The gas detector owns the remote latch. Preserve the local latch
-        // independently so clearing a gas alarm cannot clear a local stop.
-        if (position_changed || local_changed) {
-            remembered = -1;
-            save_pending = !position_memory_save(position, local_stop);
-        }
-        const char *next_label = display_stop_label(&remote, now, local_stop);
-        if (position_changed || next_label != stop_label) {
-            stop_label = next_label;
-            display_update(position, stop_label, remembered);
+        const char *next_label = display_status_label(&remote, now, local_stop);
+        if (position_changed || next_label != status_label) {
+            status_label = next_label;
+            display_update(position, status_label, remembered);
         }
 
         if (now - last_log >= LOG_INTERVAL_MS) {
-            if (save_pending) save_pending = !position_memory_save(position, local_stop);
-            log_status(encoder, position, stop_label);
+            if (save_pending) save_pending = !position_memory_save(position, local_stop, remote.latched);
+            log_status(encoder, position, stopped, status_label);
             last_log = now;
         }
 

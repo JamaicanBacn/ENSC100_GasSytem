@@ -153,7 +153,8 @@ esp_err_t esp_now_send(const uint8_t *address, const uint8_t *data, size_t len)
     assert(stop_decode(data, len, &packet));
     ++sender->sends[packet.kind];
 
-    if (packet.kind == STOP_RECEIPT && packet.phase != STOP_READY) {
+    if (packet.kind == STOP_RECEIPT && packet.phase != STOP_READY &&
+        packet.phase != STOP_WARMING) {
         assert(running == SERVO && pwm_detents == 0 && encoder_blocked);
     }
 
@@ -404,15 +405,21 @@ static void expect_stop(const char *label)
 
 int main(void)
 {
-    boot(DETECTOR);
     boot(SERVO);
+    // The manual control works with the detector link unavailable.
+    boot(DETECTOR);
+    link_available = false;
+    advance(10);
+    assert(!encoder_blocked && lcd_label && !strcmp(lcd_label, "MANUAL - NO LINK"));
+    requested_detents = 3;
+    advance(90);
+    assert(pwm_detents == 3);
+    link_available = true;
     advance(100);
-    // The detector sent its first update before the servo registered.
-    expect_stop("WAITING FOR GAS");
-    advance(100);
-    expect_stop("GAS WARMING UP");
+    assert(lcd_label && !strcmp(lcd_label, "MANUAL - WARMUP") && pwm_detents == 3);
+    requested_detents = 4;
     advance(GAS_WARMUP_MS - 200);
-    assert(adc_reads == 0);
+    assert(adc_reads == 0 && pwm_detents == 4);
     advance(1200);
     assert(!lcd_label && !encoder_blocked);
 
@@ -461,6 +468,16 @@ int main(void)
     press(DETECTOR);
     expect_stop("GAS ACK - WAIT");
 
+    link_available = false;
+    advance(STOP_LINK_TIMEOUT_MS + 100);
+    expect_stop("STOP - NO LINK");
+    boot(SERVO);
+    advance(100);
+    expect_stop("STOP - NO LINK");
+    press(SERVO); // Pressing the knob offline does not clear a received stop.
+    expect_stop("STOP - NO LINK");
+
+    link_available = true;
     boot(DETECTOR);
     advance(100);
     expect_stop("GAS - PRESS ACK");
@@ -479,10 +496,14 @@ int main(void)
     assert(pwm_detents == 5);
     link_available = false;
     advance(STOP_LINK_TIMEOUT_MS + 100);
-    expect_stop("GAS LINK LOST");
+    assert(lcd_label && !strcmp(lcd_label, "MANUAL - NO LINK"));
+    assert(pwm_detents == 5 && !encoder_blocked);
+    requested_detents = 8;
+    advance(10);
+    assert(pwm_detents == 8);
     link_available = true;
     advance(STOP_HEARTBEAT_MS + 100);
-    assert(!lcd_label && pwm_detents == 0);
-    puts("Simulated link: heartbeat loss holds zero and reconnection resumes at zero.");
+    assert(!lcd_label && pwm_detents == 8);
+    puts("Simulated link: offline manual movement works and a latched stop survives loss and reboot.");
     return 0;
 }

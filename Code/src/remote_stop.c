@@ -7,6 +7,8 @@ bool remote_stop_accept(remote_stop_t *remote, stop_message_t message, uint64_t 
     if (stop_newer_snapshot(message, remote->snapshot)) {
         remote->snapshot = message;
         remote->button_pending = false;
+        // Warm-up and lost messages cannot clear an existing stop.
+        if (message.phase != STOP_WARMING) remote->latched = message.phase != STOP_READY;
     } else if (!stop_same_snapshot(message, remote->snapshot)) {
         return false;
     }
@@ -18,11 +20,6 @@ bool remote_stop_accept(remote_stop_t *remote, stop_message_t message, uint64_t 
 bool remote_stop_live(const remote_stop_t *remote, uint64_t now)
 {
     return remote->snapshot.session && now - remote->last_status < STOP_LINK_TIMEOUT_MS;
-}
-
-bool remote_stop_inhibits(const remote_stop_t *remote, uint64_t now)
-{
-    return !remote_stop_live(remote, now) || remote->snapshot.phase != STOP_READY;
 }
 
 bool remote_stop_press(remote_stop_t *remote, uint64_t now)

@@ -59,7 +59,8 @@ static void test_packets_and_retries(void)
     stop_message_t stale = {.kind = STOP_STATUS, .phase = STOP_READY,
                             .session = 1, .revision = UINT32_MAX, .event = 0};
     assert(!remote_stop_accept(&remote, stale, heartbeat + 1000));
-    assert(remote_stop_inhibits(&remote, heartbeat + STOP_LINK_TIMEOUT_MS));
+    assert(!remote_stop_live(&remote, heartbeat + STOP_LINK_TIMEOUT_MS));
+    assert(remote.latched);
     assert(!remote_stop_press(&remote, heartbeat + STOP_LINK_TIMEOUT_MS));
 }
 
@@ -70,27 +71,28 @@ static void test_buttons_and_alarm(void)
     gas_alarm_t gas;
     gas_alarm_init(&gas, 0, GAS_LATCH_NONE);
 
-    assert(remote_stop_inhibits(&remote, 0));
+    assert(!remote.latched);
     assert(!remote_stop_live(&remote, 0));
     gas_alarm_sample(&gas, GAS_WARMUP_MS - 1, 1100, 500);
     assert(gas_alarm_phase(&gas) == STOP_WARMING);
     update(&link, &gas);
     exchange(&link, &remote, GAS_WARMUP_MS - 1);
-    assert(remote_stop_inhibits(&remote, GAS_WARMUP_MS - 1));
+    assert(!remote.latched);
 
     uint32_t t = GAS_WARMUP_MS;
     gas_alarm_sample(&gas, t, 750, 200);
     update(&link, &gas);
     exchange(&link, &remote, t);
-    assert(!remote_stop_inhibits(&remote, t));
-    assert(remote_stop_inhibits(&remote, t + STOP_LINK_TIMEOUT_MS));
-    assert(remote_stop_inhibits(&remote, t + (UINT64_C(1) << 32)));
+    assert(!remote.latched);
+    assert(!remote_stop_live(&remote, t + STOP_LINK_TIMEOUT_MS));
+    assert(!remote.latched);
+    assert(!remote_stop_live(&remote, t + (UINT64_C(1) << 32)));
 
     // Gas-board button starts the test and the servo knob clears it once.
     gas_alarm_press(&gas, true, t);
     update(&link, &gas);
     exchange(&link, &remote, ++t);
-    assert(remote_stop_inhibits(&remote, t));
+    assert(remote.latched);
     assert(remote_stop_press(&remote, t));
     stop_message_t button;
     assert(remote_stop_next_button(&remote, t, &button));
@@ -99,7 +101,7 @@ static void test_buttons_and_alarm(void)
     update(&link, &gas);
     assert(!detector_link_receive(&link, button));
     exchange(&link, &remote, ++t);
-    assert(!remote_stop_inhibits(&remote, t));
+    assert(!remote.latched);
     assert(!remote_stop_next_button(&remote, t + STOP_RETRY_MS, &button));
 
     // The gas-board button can clear its own test too.
@@ -112,7 +114,7 @@ static void test_buttons_and_alarm(void)
     update(&link, &gas);
     assert(!detector_link_receive(&link, button));
     exchange(&link, &remote, ++t);
-    assert(!remote_stop_inhibits(&remote, t));
+    assert(!remote.latched);
 
     // A real alarm supersedes an active test. A delayed test clear is stale.
     gas_alarm_press(&gas, true, t);
@@ -125,7 +127,7 @@ static void test_buttons_and_alarm(void)
     assert(!detector_link_receive(&link, button));
     exchange(&link, &remote, t);
     assert(gas_alarm_phase(&gas) == STOP_GAS);
-    assert(remote_stop_inhibits(&remote, t));
+    assert(remote.latched);
 
     assert(remote_stop_press(&remote, t));
     assert(remote_stop_next_button(&remote, t, &button));
@@ -137,7 +139,7 @@ static void test_buttons_and_alarm(void)
     assert(gas_alarm_phase(&gas) == STOP_ACKNOWLEDGED);
     gas_alarm_press(&gas, true, t);
     assert(gas_alarm_phase(&gas) == STOP_ACKNOWLEDGED);
-    assert(remote_stop_inhibits(&remote, t));
+    assert(remote.latched);
 
     // The detector must observe sustained low readings before reset.
     gas_alarm_sample(&gas, ++t, 750, 200);
@@ -151,14 +153,14 @@ static void test_buttons_and_alarm(void)
     update(&link, &gas);
     exchange(&link, &remote, t);
     assert(gas_alarm_phase(&gas) == STOP_RESET_READY);
-    assert(remote_stop_inhibits(&remote, t));
+    assert(remote.latched);
     gas_alarm_t stale_gas = gas;
     gas_alarm_press(&stale_gas, true, t + GAS_SAMPLE_GAP_MS + 1);
     assert(gas_alarm_phase(&stale_gas) == STOP_ACKNOWLEDGED);
     gas_alarm_press(&gas, true, t);
     update(&link, &gas);
     exchange(&link, &remote, ++t);
-    assert(!remote_stop_inhibits(&remote, t));
+    assert(!remote.latched);
 
     // A continuing alarm is still a stop after the detector reboots.
     stop_message_t old_ready = remote.snapshot;
@@ -166,9 +168,18 @@ static void test_buttons_and_alarm(void)
     link = (detector_link_t){.snapshot.session = 2};
     update(&link, &gas);
     exchange(&link, &remote, ++t);
-    assert(remote_stop_inhibits(&remote, t));
+    assert(remote.latched);
     assert(!remote_stop_accept(&remote, old_ready, t));
-    assert(remote_stop_inhibits(&remote, t));
+    assert(remote.latched);
+
+    stop_message_t warming = {.kind = STOP_UPDATE, .phase = STOP_WARMING,
+                               .session = 3, .revision = 1};
+    assert(remote_stop_accept(&remote, warming, ++t));
+    assert(remote.latched);
+    warming.phase = STOP_READY;
+    ++warming.revision;
+    assert(remote_stop_accept(&remote, warming, ++t));
+    assert(!remote.latched);
     gas_alarm_press(&gas, true, t);
     gas_alarm_press(&gas, true, t);
     assert(gas_alarm_phase(&gas) == STOP_ACKNOWLEDGED);

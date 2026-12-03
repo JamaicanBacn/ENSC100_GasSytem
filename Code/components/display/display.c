@@ -10,7 +10,7 @@
 
 typedef struct {
     int position;
-    const char *stop_label;
+    const char *status_label;
     int remembered;  // -1 hides the saved command.
 } display_state_t;
 
@@ -27,13 +27,13 @@ static void format_position(char *line, size_t size, const char *label, int posi
     }
 }
 
-static void draw_display(int position, const char *stop_label, int remembered)
+static void draw_display(int position, const char *status_label, int remembered)
 {
     char line[32];
     format_position(line, sizeof(line), "Servo", position);
     lcd_write_line(0, line);
-    if (stop_label) {
-        lcd_write_line(1, stop_label);
+    if (status_label) {
+        lcd_write_line(1, status_label);
     } else if (remembered >= 0) {
         format_position(line, sizeof(line), "Saved", remembered);
         lcd_write_line(1, line);
@@ -42,10 +42,10 @@ static void draw_display(int position, const char *stop_label, int remembered)
     }
 }
 
-void display_update(int position, const char *stop_label, int remembered)
+void display_update(int position, const char *status_label, int remembered)
 {
     if (display_queue != NULL) {
-        display_state_t state = { .position = position, .stop_label = stop_label,
+        display_state_t state = { .position = position, .status_label = status_label,
                                   .remembered = remembered };
         xQueueOverwrite(display_queue, &state);
     }
@@ -67,11 +67,11 @@ static void lcd_task(void *arg)
     for (;;) {
         // Refresh periodically even when the knob is idle.
         xQueueReceive(display_queue, &state, pdMS_TO_TICKS(1000));
-        draw_display(state.position, state.stop_label, state.remembered);
+        draw_display(state.position, state.status_label, state.remembered);
     }
 }
 
-void display_start(int position, const char *stop_label, int remembered)
+void display_start(int position, const char *status_label, int remembered)
 {
     // A one-item mailbox keeps LCD writes off the control loop.
     display_queue = xQueueCreate(1, sizeof(display_state_t));
@@ -80,7 +80,7 @@ void display_start(int position, const char *stop_label, int remembered)
         return;
     }
 
-    display_update(position, stop_label, remembered);
+    display_update(position, status_label, remembered);
     if (xTaskCreate(lcd_task, "lcd", 3072, NULL, 1, NULL) != pdPASS) {
         ESP_LOGE("lcd", "Could not start display task");
         vQueueDelete(display_queue);
