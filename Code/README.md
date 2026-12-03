@@ -56,20 +56,18 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 
 ## Behaviour
 
-- Boot commands minimum PWM (544us). NVS remembers the last commanded detent and emergency latch.
-  By default, the previous command is shown on the LCD, but is not automatically reapplied.
-  Rotate the encoder to choose a new setting from zero. A stored stop remains latched.
-- The BENCH_RESTORE_ON_BOOT flag in controller.c is disabled by default. Only for a physically
-  disconnected, unloaded test servo, setting it to 1 restores the saved command at boot.
-  Never enable this on an operating heating appliance.
+- Boot commands minimum PWM (544us) and waits for the paired detector to report ready.
+  NVS remembers the previous commanded detent and the local stop latch.
+  The LCD can show the saved command after the detector is ready. Manual movement starts at zero.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
 - LCD shows nominal servo command angle (0–180 degrees by default). This is not measured feedback. Serial logs report both angles.
 - The PCA9685 starts at the minimum pulse after its oscillator initializes.
   The reported PWM pulse width is nominal and is rounded to a PCA9685 tick.
-- First debounced button press latches emergency stop and commands 0.
-- Rotation is discarded while stopped, even if the button is released.
-- A separate button press clears the stop at zero, without restoring old heat.
+- With the detector ready, the encoder button toggles the local stop latch. Rotation
+  is discarded while stopped. Clearing a stop returns control at zero.
+- During a detector alarm, the encoder button sends a press to the detector.
+  The detector owns its remote latch and the controller preserves the local latch separately.
 - LCD displays nominal commanded servo angle, not temperature or verified shaft angle.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
@@ -96,37 +94,29 @@ A flash erase removes saved data. NVS initialization/read failures start in stop
 the firmware never automatically erases the partition. NVS includes wear leveling, but
 flash endurance is finite. This is command memory, not actual shaft feedback.
 
-## ESP-NOW receiver module
+## ESP-NOW link
 
-The receiver in `components/wireless_stop/esp_now_stop.c` is idle. The
-controller uses the local button and the stop latch stored in NVS. This
-firmware leaves the Wi-Fi radio off and requires only the controller board.
+The controller listens to the paired gas detector on channel 1. Missing
+pairing, sensor warm-up, detector fault, and 3.5 seconds without a valid
+status all hold the servo at its minimum command. The LCD shows the stop
+reason or the next action. See [detector setup and pairing](../GasSensor/README.md).
 
-The receiver's current bench protocol uses Wi-Fi station mode on channel 1
-and the broadcast address `FF:FF:FF:FF:FF:FF`. It expects four raw bytes.
-
-| Switch state | Payload (hex) |
-|---|---|
-| Stop asserted | `45 53 01 01` |
-| Switch released | `45 53 01 00` |
-
-The module retains the last reported switch state and records any stop
-assertion until it is polled. The controller currently has no packet-driven
-stop or reset path.
-
-This bench protocol uses unencrypted broadcasts and does not verify sender
-identity or detect a missing sender. Keep the servo unloaded and disconnected
-from any appliance or mechanism.
+A detector update applies its stop state before the controller sends a receipt.
+Retries are limited to four attempts. A one-second status heartbeat lets either
+board recover from dropped packets. Heartbeats and receipts do not trigger
+responses. Encoder presses during a detector stop target its current event
+and revision, so a delayed test-clear cannot act on a newer gas alarm.
 
 ## Firmware layout
 
 | Directory | Responsibility |
 |---|---|
-| `src/` | ESP32 entry point and controller loop |
-| `components/servo_control/` | Encoder, stop button, PCA9685 servo PWM, and shared detent range |
+| `src/` | ESP32 entry point, controller loop, and remote stop handling |
+| `components/servo_control/` | Encoder, PCA9685 servo PWM, and shared detent range |
+| `components/local_button/` | Debounced active-low GPIO27 button |
 | `components/display/` | Display updates and LCD driver |
 | `components/position_storage/` | NVS storage for the commanded position and stop latch |
-| `components/wireless_stop/` | ESP-NOW receiver reserved for the second board |
+| `components/wireless_stop/` | ESP-NOW transport, peer configuration, and shared wire protocol |
 
 Each component declares its sources and dependencies in its own `CMakeLists.txt`.
 
@@ -147,8 +137,9 @@ The LCD runs in a separate task using a one-element FreeRTOS queue; no LCD
 operation blocks the control loop. The LCD initialization message only means
 that the write sequence was sent, since RW is tied to GND.
 
-- SW should read 1 released, 0 pressed. A LOW at boot latches the stop.
-  Release it, then press again to clear. If the button stays LOW, temporarily
+- SW should read 1 released, 0 pressed. A LOW at boot latches the local stop.
+  Once the detector is ready, release SW and then press again to clear the
+  local stop. If the button stays LOW, temporarily
   disconnect SW for an unloaded bench test; GPIO27's pull-up should read 1.
 - Turn encoder: edges should increase; angle changes after valid quadrature
   detents. If edges are flat, inspect CLK/DT wiring and common ground.

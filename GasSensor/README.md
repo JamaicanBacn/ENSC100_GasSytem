@@ -1,0 +1,70 @@
+# MQ-2 and MQ-5 detector bench firmware
+
+This ESP32 project works with the [servo controller](../Code/README.md).
+Bench-test with simulated readings or the test button and an unloaded servo.
+The MQ thresholds are uncalibrated ADC counts and the servo setpoint is a
+command. Use rated equipment for gas detection and shutoff.
+
+## Detector wiring
+
+| Signal | ESP32 pin |
+|---|---|
+| MQ-2 heater switch control, active high | GPIO16 |
+| MQ-5 heater switch control, active high | GPIO17 |
+| MQ-2 analog output, through the divider | GPIO34 |
+| MQ-5 analog output, through the divider | GPIO35 |
+| Alert LED | GPIO2 |
+| Alert buzzer | GPIO4 |
+| **Test and acknowledge button** | **GPIO27 (D27) to GND** |
+
+Use a normally open momentary switch. The firmware enables the GPIO27
+internal pull-up and debounces presses. Power the heaters from their rated
+supply through the existing switches, with common ground to the ESP32.
+Keep the divided analog outputs within the ESP32's ADC input range.
+
+## Build and pair
+
+1. Build and upload `GasSensor` to the detector and `Code` to the servo board.
+   Choose the connected board's port for each upload. For example, from the repository root:
+
+   ```text
+   pio run -d GasSensor -t upload --upload-port COM9
+   pio run -d Code -t upload --upload-port COM8
+   ```
+
+2. Open each board's serial monitor at **115200** and reset with **EN**.
+   Record the `Station MAC:` printed by each board.
+3. Create `Code/components/wireless_stop/network_peers.local.h`. Put the
+   detector's address in `DETECTOR_MAC` and the servo's in `SERVO_MAC`.
+   The following addresses are examples:
+
+   ```c
+   #define DETECTOR_MAC {0x24, 0x6F, 0x28, 0x12, 0x34, 0x56}
+   #define SERVO_MAC    {0x24, 0x6F, 0x28, 0xAB, 0xCD, 0xEF}
+   ```
+
+4. Rebuild and upload both projects with the local header in place.
+   The controller displays `WAITING FOR GAS` until the configured detector
+   connects. This bench link uses unencrypted ESP-NOW unicast on channel 1.
+
+The detector's [standalone Arduino threshold sketch](thresholdtest/thresholdtest.ino)
+prints raw sensor readings. Open that sketch by itself to use it for calibration.
+
+## Alarm operation
+
+- Both heaters start together and remain powered. The detector waits 20 seconds
+  before sampling either sensor. After the first averaged readings the
+  detector can report ready. Check the sensors' actual preheating and
+  calibration requirements before interpreting their readings.
+- With the detector ready, press **D27** to run a simulated alarm. The LED
+  and buzzer turn on and the servo displays `TEST STOP`. Press the same button
+  again or press the servo encoder to clear the test and return control at zero.
+- A measured alarm starts if MQ-2 exceeds 1000 counts or MQ-5 exceeds 400
+  counts. A measured alarm takes priority over a simulated test. Either button
+  acknowledges it and silences the buzzer. The LED and servo stop remain active.
+- A reset is offered once readings stay below 900 (MQ-2) and 350 (MQ-5)
+  for five seconds. At `GAS RESET READY`, press either button again to clear
+  the remote latch. An independent local stop on the servo remains latched.
+- The detector saves the alarm latch in NVS. Rebooting during a measured alarm
+  requires another acknowledgment and a fresh clear window. Unplugging the
+  detector causes the servo to show `GAS LINK LOST` after 3.5 seconds and command zero.

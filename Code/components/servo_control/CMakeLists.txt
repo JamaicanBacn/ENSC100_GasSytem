@@ -4,7 +4,7 @@ if(EXISTS "$ENV{IDF_PATH}/components/esp_driver_i2c/CMakeLists.txt")
 endif()
 
 idf_component_register(
-    SRCS "encoder.c" "servo.c" "stop_button.c"
+    SRCS "encoder.c" "servo.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES ${servo_drivers} esp_rom
 )
