@@ -56,8 +56,10 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 
 ## Behaviour
 
-- Boot commands minimum PWM (544us). Manual movement starts at zero and is
-  available offline or during detector warm-up until a local or remote stop is active.
+- On every boot, the controller commands the calibrated minimum pulse again
+  after the PCA9685 wakes. The LCD shows `RETURNING TO 0` during a one-second
+  hold. Encoder movement starts at zero afterward, including while offline or
+  during detector warm-up, if both stop latches are clear.
   NVS remembers the previous command and both stop latches.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.

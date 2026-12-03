@@ -54,7 +54,7 @@ struct sim_queue {
     stop_message_t entries[8];
     unsigned head, count, capacity;
 };
-static struct sim_queue queues[4];
+static struct sim_queue queues[5];
 static unsigned next_queue;
 
 void sim_log(const char *tag, const char *format, ...)
@@ -321,7 +321,7 @@ esp_err_t nvs_set_u32(nvs_handle_t handle, const char *key, uint32_t value)
 void servo_init(void)
 {
     assert(running == SERVO);
-    pwm_detents = 0;
+    // Model a separately powered driver retaining its output until commanded.
 }
 
 esp_err_t servo_set_position(int position)
@@ -405,20 +405,27 @@ static void expect_stop(const char *label)
 
 int main(void)
 {
+    boards[SERVO].command = (nvs_value_t){9, true};
+    pwm_detents = 9;
     boot(SERVO);
-    // The manual control works with the detector link unavailable.
     boot(DETECTOR);
     link_available = false;
     advance(10);
+    expect_stop("RETURNING TO 0");
+    requested_detents = 3;
+    advance(990);
+    expect_stop("RETURNING TO 0");
+    advance(10);
     assert(!encoder_blocked && lcd_label && !strcmp(lcd_label, "MANUAL - NO LINK"));
+    assert(pwm_detents == 0);
     requested_detents = 3;
     advance(90);
     assert(pwm_detents == 3);
     link_available = true;
-    advance(100);
+    advance(500);
     assert(lcd_label && !strcmp(lcd_label, "MANUAL - WARMUP") && pwm_detents == 3);
     requested_detents = 4;
-    advance(GAS_WARMUP_MS - 200);
+    advance(GAS_WARMUP_MS - ticks * 10);
     assert(adc_reads == 0 && pwm_detents == 4);
     advance(1200);
     assert(!lcd_label && !encoder_blocked);
@@ -505,5 +512,20 @@ int main(void)
     advance(STOP_HEARTBEAT_MS + 100);
     assert(!lcd_label && pwm_detents == 8);
     puts("Simulated link: offline manual movement works and a latched stop survives loss and reboot.");
+
+    link_available = false;
+    boot(SERVO);
+    advance(100);
+    expect_stop("RETURNING TO 0");
+    requested_detents = 7;
+    advance(900);
+    expect_stop("RETURNING TO 0");
+    advance(10);
+    assert(!encoder_blocked && pwm_detents == 0);
+    assert(lcd_label && !strcmp(lcd_label, "MANUAL - NO LINK"));
+    requested_detents = 5;
+    advance(10);
+    assert(pwm_detents == 5);
+    puts("Simulated servo: power-on and reboot return a previous nonzero command to zero.");
     return 0;
 }
