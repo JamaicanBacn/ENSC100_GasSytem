@@ -24,6 +24,13 @@ Keep the divided analog outputs within the ESP32's ADC input range.
 
 ## Build and pair
 
+In VS Code, check out `esp32-networking-test` and open the repository's
+`GasSensor` folder with **File → Open Folder**. PlatformIO uses the
+`esp32dev` environment in `GasSensor/platformio.ini`. In the PlatformIO
+sidebar, choose **Project Tasks → esp32dev → General → Build** or **Upload**.
+Keep the sibling `Code` folder in the checkout for the shared radio and
+button components.
+
 1. Build and upload `GasSensor` to the detector and `Code` to the servo board.
    Choose the connected board's port for each upload. For example, from the repository root:
 
