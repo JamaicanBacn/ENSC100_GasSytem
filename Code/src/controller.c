@@ -37,7 +37,7 @@ static void log_status(encoder_sample_t encoder, int position, const char *stop_
              servo_angle(position), servo_pulse_us(position), stop_label ? stop_label : "OFF");
 }
 
-static const char *display_stop_label(const remote_stop_t *remote, uint32_t now, bool local_stop)
+static const char *display_stop_label(const remote_stop_t *remote, uint64_t now, bool local_stop)
 {
     if (!remote_stop_live(remote, now)) {
         return remote->snapshot.session ? "GAS LINK LOST" : "WAITING FOR GAS";
@@ -86,13 +86,13 @@ void controller_run(void)
     encoder_set_state(true, 0);
     display_start(position, stop_label, remembered);
 
-    uint32_t last_log = (uint32_t)(esp_timer_get_time() / 1000);
+    uint64_t last_log = (uint64_t)(esp_timer_get_time() / 1000);
     const TickType_t period = (LOOP_MS * configTICK_RATE_HZ + 999) / 1000;
     vTaskPrioritySet(NULL, 2);
     ESP_LOGI(TAG, "Control loop ready");
 
     for (;;) {
-        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+        uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         stop_message_t incoming;
         bool receipt_due = esp_now_stop_receive(&incoming) &&
                            remote_stop_accept(&remote, incoming, now) &&

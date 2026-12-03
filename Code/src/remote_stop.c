@@ -1,6 +1,6 @@
 #include "remote_stop.h"
 
-bool remote_stop_accept(remote_stop_t *remote, stop_message_t message, uint32_t now)
+bool remote_stop_accept(remote_stop_t *remote, stop_message_t message, uint64_t now)
 {
     if (message.kind != STOP_STATUS && message.kind != STOP_UPDATE) return false;
 
@@ -15,17 +15,17 @@ bool remote_stop_accept(remote_stop_t *remote, stop_message_t message, uint32_t 
     return true;
 }
 
-bool remote_stop_live(const remote_stop_t *remote, uint32_t now)
+bool remote_stop_live(const remote_stop_t *remote, uint64_t now)
 {
     return remote->snapshot.session && now - remote->last_status < STOP_LINK_TIMEOUT_MS;
 }
 
-bool remote_stop_inhibits(const remote_stop_t *remote, uint32_t now)
+bool remote_stop_inhibits(const remote_stop_t *remote, uint64_t now)
 {
     return !remote_stop_live(remote, now) || remote->snapshot.phase != STOP_READY;
 }
 
-bool remote_stop_press(remote_stop_t *remote, uint32_t now)
+bool remote_stop_press(remote_stop_t *remote, uint64_t now)
 {
     if (!remote_stop_live(remote, now) || !stop_phase_has_button_action(remote->snapshot.phase)) {
         return false;
@@ -36,7 +36,7 @@ bool remote_stop_press(remote_stop_t *remote, uint32_t now)
     return true;
 }
 
-bool remote_stop_next_button(remote_stop_t *remote, uint32_t now, stop_message_t *message)
+bool remote_stop_next_button(remote_stop_t *remote, uint64_t now, stop_message_t *message)
 {
     if (!remote_stop_live(remote, now)) remote->button_pending = false;
     if (!remote->button_pending ||

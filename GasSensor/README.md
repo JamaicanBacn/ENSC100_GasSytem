@@ -47,6 +47,12 @@ Keep the divided analog outputs within the ESP32's ADC input range.
    The controller displays `WAITING FOR GAS` until the configured detector
    connects. This bench link uses unencrypted ESP-NOW unicast on channel 1.
 
+Both projects use the ESP-IDF components supplied by PlatformIO's
+`espressif32` platform. The initial platform and toolchain download may
+require internet access. Once flashed, the boards exchange ESP-NOW packets
+directly over their built-in Wi-Fi radios. They require no router, hotspot,
+SSID, or internet connection.
+
 The detector's [standalone Arduino threshold sketch](thresholdtest/thresholdtest.ino)
 prints raw sensor readings. Open that sketch by itself to use it for calibration.
 
@@ -68,3 +74,16 @@ prints raw sensor readings. Open that sketch by itself to use it for calibration
 - The detector saves the alarm latch in NVS. Rebooting during a measured alarm
   requires another acknowledgment and a fresh clear window. Unplugging the
   detector causes the servo to show `GAS LINK LOST` after 3.5 seconds and command zero.
+
+## Simulate the two-board link
+
+From the repository root on Linux or WSL with Bash and a C compiler:
+
+```sh
+bash tests/run_network_sim.sh
+```
+
+The simulator runs both firmware loops and their shared ESP-NOW transport
+with simulated Wi-Fi, GPIO, ADC, and NVS. It checks MAC filtering, dropped and
+duplicate packets, alarm acknowledgment and reset, detector reboot, and lost
+heartbeats. Use the test button on the actual boards to verify RF and wiring.

@@ -84,6 +84,7 @@ static void test_buttons_and_alarm(void)
     exchange(&link, &remote, t);
     assert(!remote_stop_inhibits(&remote, t));
     assert(remote_stop_inhibits(&remote, t + STOP_LINK_TIMEOUT_MS));
+    assert(remote_stop_inhibits(&remote, t + (UINT64_C(1) << 32)));
 
     // Gas-board button starts the test and the servo knob clears it once.
     gas_alarm_press(&gas, true, t);
