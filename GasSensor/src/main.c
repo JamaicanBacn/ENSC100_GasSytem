@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include "driver/gpio.h"
 #include "esp_adc/adc_oneshot.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "esp_now_stop.h"
 #include "esp_timer.h"
@@ -21,6 +22,13 @@
 #define ALARM_BUZZER GPIO_NUM_4
 #define SAMPLE_MS 50
 #define SAMPLES_PER_AVERAGE 20
+
+// ESP-IDF renamed the highest attenuation setting and later removed the alias.
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 3)
+#define MQ_ADC_ATTENUATION ADC_ATTEN_DB_12
+#else
+#define MQ_ADC_ATTENUATION ADC_ATTEN_DB_11
+#endif
 
 static const char *TAG = "gas_detector";
 static nvs_handle_t memory;
@@ -85,7 +93,7 @@ static esp_err_t init_adc(void)
 
     const adc_oneshot_chan_cfg_t channel = {
         .bitwidth = ADC_BITWIDTH_12,
-        .atten = ADC_ATTEN_DB_11,
+        .atten = MQ_ADC_ATTENUATION,
     };
     err = adc_oneshot_config_channel(adc, MQ2_ADC, &channel);
     if (err != ESP_OK) return err;

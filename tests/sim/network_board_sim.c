@@ -254,6 +254,7 @@ esp_err_t adc_oneshot_config_channel(adc_oneshot_unit_handle_t handle, int chann
                                      const adc_oneshot_chan_cfg_t *config)
 {
     assert(handle == ADC_UNIT_1 && config->bitwidth == ADC_BITWIDTH_12);
+    assert(config->atten == ADC_ATTEN_DB_12);
     assert(channel == ADC_CHANNEL_6 || channel == ADC_CHANNEL_7);
     return ESP_OK;
 }
