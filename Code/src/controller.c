@@ -17,6 +17,16 @@
 
 static const char *TAG = "controller";
 
+static void command_servo(int position)
+{
+    esp_err_t err = servo_set_position(position);
+    if (err != ESP_OK) {
+        // Require a local clear after reboot if the PWM command could not be applied.
+        position_memory_save(0, true);
+        ESP_ERROR_CHECK(err);
+    }
+}
+
 static void log_status(encoder_sample_t encoder, int position, bool stopped)
 {
     ESP_LOGI(TAG, "CLK=%d DT=%d SW=%d edges=%lu dial=%d deg servo_est=%d deg PWM=%d us stop=%s",
@@ -47,7 +57,7 @@ void controller_run(void)
                      ? saved_position : -1;
 
     encoder_set_state(stopped, position);
-    servo_set_position(position);
+    command_servo(position);
     display_start(position, stopped, remembered);
 
     bool save_pending = stopped && !saved_stop && !position_memory_save(0, true);
@@ -69,7 +79,7 @@ void controller_run(void)
         int next_position = stopped || stop_changed ? 0 : encoder.position;
         if (stop_changed || next_position != position) {
             position = next_position;
-            servo_set_position(position);
+            command_servo(position);
             if (stop_changed) {
                 ESP_LOGI(TAG, "Stop %s; command reset to zero", stopped ? "ACTIVE" : "CLEARED");
             }

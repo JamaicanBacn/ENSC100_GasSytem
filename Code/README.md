@@ -12,9 +12,22 @@ mechanism only. Not a safety-rated appliance controller.
 | Encoder | SW | GPIO27 |
 | Encoder | GND | GND |
 | Encoder module | + | 3.3V |
-| Servo | Signal | GPIO18 |
-| Servo | Red | Separate regulated supply rated for servo |
-| Servo | Brown/black | Common GND |
+
+Connect the Adafruit PCA9685 servo board as follows. With all six address
+jumpers open, its 7-bit I²C address is `0x40`.
+
+| PCA9685 terminal | Connection |
+|---|---|
+| SDA | ESP32 GPIO18 |
+| SCL | ESP32 GPIO5 |
+| OE (output enable) | GND to enable outputs |
+| VCC | ESP32 3.3 V logic supply |
+| GND | ESP32 and servo supply common ground |
+| V+ | Separate regulated supply rated for the servo |
+| Output labeled 1 | Servo plug, aligned with signal, V+, and GND |
+
+The servo board labels its outputs 0–15. Plug the servo into the header
+labeled **1**.
 
 LCD assumes a standard HD44780-compatible 16x2 display with 16-pin header.
 Check labels/datasheet before wiring; the header alone does not identify voltage.
@@ -52,8 +65,8 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
 - LCD shows nominal servo command angle (0–180 degrees by default). This is not measured feedback. Serial logs report both angles.
-- The initial PWM command is sent immediately; no software settling delay blocks
-  encoder or LCD startup.
+- The PCA9685 starts at the minimum pulse after its oscillator initializes.
+  The reported PWM pulse width is nominal and is rounded to a PCA9685 tick.
 - First debounced button press latches emergency stop and commands 0.
 - Rotation is discarded while stopped, even if the button is released.
 - A separate button press clears the stop at zero, without restoring old heat.
@@ -62,6 +75,8 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 - No independent shaft feedback, verified homing or hardware emergency stop.
   NVS saves the software latch across normal power cycles, but an interrupted or failed
   write may leave an earlier record. Loss of power may leave the physical shaft in place.
+  The PCA9685 can keep generating the last PWM command while it is powered
+  during an ESP32 reset or loss of I²C communication.
   Never rely on this as a real burner shutdown mechanism.
 - The SG90 test pulse range is 544–2400us (Arduino Servo library defaults).
   These are not guaranteed safe endpoints for every clone. Test unloaded; if
@@ -108,7 +123,7 @@ from any appliance or mechanism.
 | Directory | Responsibility |
 |---|---|
 | `src/` | ESP32 entry point and controller loop |
-| `components/servo_control/` | Encoder, stop button, servo PWM, and shared detent range |
+| `components/servo_control/` | Encoder, stop button, PCA9685 servo PWM, and shared detent range |
 | `components/display/` | Display updates and LCD driver |
 | `components/position_storage/` | NVS storage for the commanded position and stop latch |
 | `components/wireless_stop/` | ESP-NOW receiver reserved for the second board |
@@ -137,7 +152,8 @@ that the write sequence was sent, since RW is tied to GND.
   disconnect SW for an unloaded bench test; GPIO27's pull-up should read 1.
 - Turn encoder: edges should increase; angle changes after valid quadrature
   detents. If edges are flat, inspect CLK/DT wiring and common ground.
-- If PWM changes but the servo does not move, inspect servo power/signal.
+- If PCA9685 writes fail, check SDA, SCL, VCC, ground, and the address jumpers.
+- If PWM changes but the servo does not move, check V+ and the plug on output 1.
 - Boot logs include the reset reason and ESP-IDF uptime timestamps. If the boot
   banner repeats or a brownout appears, use a separate servo supply. If upload
   completes but boot is delayed, press EN once (not BOOT) and compare timestamps.
