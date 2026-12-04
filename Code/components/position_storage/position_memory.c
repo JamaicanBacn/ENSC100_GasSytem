@@ -5,9 +5,7 @@
 #include "nvs_flash.h"
 #include "position.h"
 
-#define NVS_LOCAL_STOP_BIT 0x100u
-#define NVS_REMOTE_STOP_BIT 0x200u
-#define NVS_STOP_BITS (NVS_LOCAL_STOP_BIT | NVS_REMOTE_STOP_BIT)
+#define NVS_LEGACY_STOP_BITS 0x300u
 
 static const char *TAG = "position_memory";
 
@@ -28,26 +26,23 @@ esp_err_t position_memory_init(position_record_t *saved)
     err = nvs_get_u32(memory_handle, "command", &record);
     if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (err != ESP_OK) return err;
-    uint32_t position = record & ~NVS_STOP_BITS;
-    if (position > ENCODER_DETENTS_PER_REV || (position != 0 && (record & NVS_STOP_BITS))) {
+    uint32_t position = record & ~NVS_LEGACY_STOP_BITS;
+    if (position > ENCODER_DETENTS_PER_REV ||
+        (position != 0 && (record & NVS_LEGACY_STOP_BITS))) {
         return ESP_ERR_INVALID_STATE;
     }
-    saved->has_record = true;
+    // Older builds saved stops in this key. Only restore a recorded position.
+    saved->has_record = (record & NVS_LEGACY_STOP_BITS) == 0;
     have_record = true;
     last_record = record;
     saved->position = (int)position;
-    saved->local_stop = (record & NVS_LOCAL_STOP_BIT) != 0;
-    saved->remote_stop = (record & NVS_REMOTE_STOP_BIT) != 0;
     return ESP_OK;
 }
 
-// Store stop and position together as one NVS key. Only write changed values.
-bool position_memory_save(int position, bool local_stop, bool remote_stop)
+bool position_memory_save(int position)
 {
     if (!memory_ready) return false;
-    uint32_t stop_bits = (local_stop ? NVS_LOCAL_STOP_BIT : 0) |
-                         (remote_stop ? NVS_REMOTE_STOP_BIT : 0);
-    uint32_t record = stop_bits ? stop_bits : (uint32_t)position;
+    uint32_t record = (uint32_t)position;
     if (have_record && record == last_record) return true;
     esp_err_t err = nvs_set_u32(memory_handle, "command", record);
     if (err == ESP_OK) err = nvs_commit(memory_handle);
@@ -57,7 +52,6 @@ bool position_memory_save(int position, bool local_stop, bool remote_stop)
     }
     have_record = true;
     last_record = record;
-    ESP_LOGI(TAG, "Saved command: detents=%d local_stop=%d remote_stop=%d",
-             position, local_stop, remote_stop);
+    ESP_LOGI(TAG, "Saved command: detents=%d", position);
     return true;
 }

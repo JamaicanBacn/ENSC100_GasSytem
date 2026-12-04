@@ -22,7 +22,7 @@ typedef enum {
 } stop_phase_t;
 
 typedef enum {
-    STOP_STATUS = 1, // Periodic snapshot. It does not request a reply.
+    STOP_STATUS = 1, // Periodic snapshot with a receipt for link status.
     STOP_UPDATE,     // Changed snapshot. A receipt confirms it was applied.
     STOP_RECEIPT,
     STOP_BUTTON,     // One operator press scoped to the snapshot they saw.

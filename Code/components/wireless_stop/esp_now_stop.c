@@ -43,7 +43,8 @@ esp_err_t esp_now_stop_init(const uint8_t peer_mac[6])
     const uint8_t unset[6] = {0};
     if ((peer_mac[0] & 1) || memcmp(peer_mac, unset, sizeof(unset)) == 0 ||
         memcmp(peer_mac, station, sizeof(station)) == 0) {
-        ESP_LOGE(TAG, "Set the other board's station MAC in network_peers.h");
+        ESP_LOGE(TAG, "Invalid peer " MACSTR ". Check network_peers.local.h",
+                 MAC2STR(peer_mac));
         return ESP_ERR_INVALID_ARG;
     }
 

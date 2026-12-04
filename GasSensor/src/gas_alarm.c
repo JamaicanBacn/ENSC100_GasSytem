@@ -17,10 +17,9 @@ static void start_alarm(gas_alarm_t *alarm, gas_latch_t latch)
     alarm->can_reset = false;
 }
 
-void gas_alarm_init(gas_alarm_t *alarm, uint32_t now, gas_latch_t saved)
+void gas_alarm_init(gas_alarm_t *alarm, uint32_t now)
 {
     *alarm = (gas_alarm_t){.powered_at = now};
-    if (saved != GAS_LATCH_NONE) start_alarm(alarm, saved);
 }
 
 bool gas_alarm_can_sample(const gas_alarm_t *alarm, uint32_t now)

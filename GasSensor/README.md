@@ -51,6 +51,7 @@ button components.
    ```
 
 4. Rebuild and upload both projects with the local header in place.
+   Run PlatformIO **Clean** for each project after creating the header.
    The controller displays `MANUAL - NO LINK` until the configured detector
    connects, unless a stop is already latched. This bench link uses unencrypted
    ESP-NOW unicast on channel 1.
@@ -61,6 +62,11 @@ require internet access. Once flashed, the boards exchange ESP-NOW packets
 directly over their built-in Wi-Fi radios. They require no router, hotspot,
 SSID, or internet connection.
 
+At 115200 baud, check `Station MAC:` and `Peer ... on channel 1` on both
+boards. The peer on each board must match the other board's station MAC.
+The servo logs `Detector link up` when it receives detector status. The
+detector logs `Servo link up` when it receives a matching receipt.
+
 The detector's [standalone Arduino threshold sketch](thresholdtest/thresholdtest.ino)
 prints raw sensor readings. Open that sketch by itself to use it for calibration.
 
@@ -68,7 +74,8 @@ prints raw sensor readings. Open that sketch by itself to use it for calibration
 
 - Both heaters start together and remain powered. The detector waits 20 seconds
   before sampling either sensor. After the first averaged readings the
-  detector can report ready. Check the sensors' actual preheating and
+  detector can report ready or raise a new alarm. Each boot starts with the
+  buzzer off and a fresh alarm state. Check the sensors' actual preheating and
   calibration requirements before interpreting their readings.
 - With the detector ready, press **D27** to run a simulated alarm. The LED
   and buzzer turn on and the servo displays `TEST STOP`. Press the same button
@@ -79,10 +86,10 @@ prints raw sensor readings. Open that sketch by itself to use it for calibration
 - A reset is offered once readings stay below 900 (MQ-2) and 350 (MQ-5)
   for five seconds. At `GAS RESET READY`, press either button again to clear
   the remote latch. An independent local stop on the servo remains latched.
-- The detector saves the alarm latch in NVS. Rebooting during a measured alarm
-  requires another acknowledgment and a fresh clear window. Unplugging the
-  detector leaves the servo in manual control if no stop is active. An active
-  stop remains latched and displays `STOP - NO LINK` after 3.5 seconds.
+- The detector retains a boot counter for packet ordering. Alarms begin from
+  fresh readings each run. Unplugging the detector leaves the servo in manual
+  control if that run has no stop. An active stop displays `STOP - NO LINK`
+  after 3.5 seconds and stays latched until a ready message or a servo reboot.
 
 ## Simulate the two-board link
 

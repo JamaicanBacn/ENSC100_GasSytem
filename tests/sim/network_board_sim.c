@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <ucontext.h>
 #include "controller.h"
@@ -29,7 +30,7 @@ typedef struct {
     unsigned sends[STOP_BUTTON + 1];
     bool button_down;
     int gpio[40];
-    nvs_value_t latch, session, command;
+    nvs_value_t session, command;
     ucontext_t task;
     unsigned char stack[65536];
 } board_t;
@@ -46,6 +47,7 @@ static bool drop_test_update, drop_test_button, duplicate_test_button;
 static unsigned drops, duplicates;
 static int raw_mq2 = 600, raw_mq5 = 250;
 static unsigned adc_reads, buzzer_rises;
+static unsigned link_ups[BOARD_COUNT];
 static int requested_detents, pwm_detents;
 static bool encoder_blocked;
 static const char *lcd_label;
@@ -60,7 +62,14 @@ static unsigned next_queue;
 void sim_log(const char *tag, const char *format, ...)
 {
     (void)tag;
-    (void)format;
+    if (strcmp(format, "%s") == 0) {
+        va_list args;
+        va_start(args, format);
+        const char *line = va_arg(args, const char *);
+        va_end(args);
+        const char *expected = running == DETECTOR ? "Servo link up" : "Detector link up";
+        if (strcmp(line, expected) == 0) ++link_ups[running];
+    }
 }
 
 const char *esp_err_to_name(esp_err_t err)
@@ -224,6 +233,7 @@ esp_err_t gpio_config(const gpio_config_t *config)
         assert(config->pull_up_en == GPIO_PULLUP_ENABLE);
     } else {
         assert(running == DETECTOR && config->mode == GPIO_MODE_OUTPUT);
+        assert(!boards[DETECTOR].gpio[GPIO_NUM_4]);
     }
     return ESP_OK;
 }
@@ -285,18 +295,9 @@ esp_err_t nvs_commit(nvs_handle_t handle)
     return ESP_OK;
 }
 
-esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value)
+void nvs_close(nvs_handle_t handle)
 {
-    assert(handle == DETECTOR && !strcmp(key, "latch"));
-    *value = (uint8_t)boards[DETECTOR].latch.value;
-    return boards[DETECTOR].latch.saved ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
-}
-
-esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value)
-{
-    assert(handle == DETECTOR && !strcmp(key, "latch"));
-    boards[DETECTOR].latch = (nvs_value_t){value, true};
-    return ESP_OK;
+    assert(handle == DETECTOR);
 }
 
 static nvs_value_t *nvs_counter(nvs_handle_t handle, const char *key)
@@ -406,7 +407,7 @@ static void expect_stop(const char *label)
 
 int main(void)
 {
-    boards[SERVO].command = (nvs_value_t){9, true};
+    boards[SERVO].command = (nvs_value_t){0x300, true}; // Legacy saved stops.
     pwm_detents = 9;
     boot(SERVO);
     boot(DETECTOR);
@@ -427,9 +428,10 @@ int main(void)
     assert(lcd_label && !strcmp(lcd_label, "MANUAL - WARMUP") && pwm_detents == 3);
     requested_detents = 4;
     advance(GAS_WARMUP_MS - ticks * 10);
-    assert(adc_reads == 0 && pwm_detents == 4);
+    assert(adc_reads == 0 && buzzer_rises == 0 && pwm_detents == 4);
     advance(1200);
     assert(!lcd_label && !encoder_blocked);
+    assert(link_ups[DETECTOR] && link_ups[SERVO]);
 
     // Unpaired frames must not reach the servo application.
     const uint8_t stranger[] = {0x02, 0, 0, 0, 0, 3};
@@ -450,7 +452,6 @@ int main(void)
     assert(!lcd_label && drops == 1);
     advance(200);
     expect_stop("TEST STOP");
-    assert(boards[DETECTOR].latch.value == GAS_LATCH_TEST);
 
     drop_test_button = true;
     duplicate_test_button = true;
@@ -458,7 +459,7 @@ int main(void)
     expect_stop("TEST STOP");
     advance(200);
     assert(drops == 2 && duplicates == 1);
-    assert(!lcd_label && pwm_detents == 0 && boards[DETECTOR].latch.value == GAS_LATCH_NONE);
+    assert(!lcd_label && pwm_detents == 0);
     unsigned buttons = boards[SERVO].sends[STOP_BUTTON];
     advance(2500);
     assert(!lcd_label && boards[SERVO].sends[STOP_BUTTON] == buttons);
@@ -468,7 +469,7 @@ int main(void)
     unsigned rises = buzzer_rises;
     advance(2200);
     expect_stop("GAS - PRESS ACK");
-    assert(boards[DETECTOR].latch.value == GAS_LATCH_REAL && buzzer_rises > rises);
+    assert(buzzer_rises > rises);
     press(SERVO);
     expect_stop("GAS ACK - WAIT");
     assert(!boards[DETECTOR].gpio[GPIO_NUM_4]);
@@ -479,24 +480,36 @@ int main(void)
     link_available = false;
     advance(STOP_LINK_TIMEOUT_MS + 100);
     expect_stop("STOP - NO LINK");
+    press(SERVO); // A stop survives link loss within one run.
+    expect_stop("STOP - NO LINK");
     boot(SERVO);
-    advance(100);
-    expect_stop("STOP - NO LINK");
-    press(SERVO); // Pressing the knob offline does not clear a received stop.
-    expect_stop("STOP - NO LINK");
+    advance(1100);
+    assert(lcd_label && !strcmp(lcd_label, "MANUAL - NO LINK"));
+    assert(!encoder_blocked && pwm_detents == 0);
+    requested_detents = 6;
+    advance(10);
+    assert(pwm_detents == 6);
 
     link_available = true;
+    advance(STOP_HEARTBEAT_MS + 100);
+    expect_stop("GAS ACK - WAIT");
+    rises = buzzer_rises;
+    boards[DETECTOR].gpio[GPIO_NUM_4] = 1;
     boot(DETECTOR);
-    advance(100);
-    expect_stop("GAS - PRESS ACK");
+    advance(GAS_WARMUP_MS);
+    expect_stop("STOP - WARMUP");
     assert(boards[DETECTOR].session.value == 2);
+    assert(!boards[DETECTOR].gpio[GPIO_NUM_4] && buzzer_rises == rises);
+    advance(2000);
+    expect_stop("GAS - PRESS ACK");
+    assert(buzzer_rises > rises);
     raw_mq5 = 200;
     press(DETECTOR);
     expect_stop("GAS ACK - WAIT");
-    advance(GAS_WARMUP_MS + GAS_CLEAR_MS + 1500);
+    advance(GAS_CLEAR_MS + 1500);
     expect_stop("GAS RESET READY");
     press(DETECTOR);
-    assert(!lcd_label && pwm_detents == 0 && boards[DETECTOR].latch.value == GAS_LATCH_NONE);
+    assert(!lcd_label && pwm_detents == 0);
     puts("Simulated link: real alarm, acknowledgment, detector reboot, safe window and manual reset passed.");
 
     requested_detents = 5;
@@ -509,10 +522,14 @@ int main(void)
     requested_detents = 8;
     advance(10);
     assert(pwm_detents == 8);
+    unsigned detector_links = link_ups[DETECTOR];
+    unsigned servo_links = link_ups[SERVO];
     link_available = true;
     advance(STOP_HEARTBEAT_MS + 100);
     assert(!lcd_label && pwm_detents == 8);
-    puts("Simulated link: offline manual movement works and a latched stop survives loss and reboot.");
+    assert(link_ups[DETECTOR] == detector_links + 1);
+    assert(link_ups[SERVO] == servo_links + 1);
+    puts("Simulated link: offline manual movement, fresh boot, and live stops after reconnect passed.");
 
     link_available = false;
     boot(SERVO);

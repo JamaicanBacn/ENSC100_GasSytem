@@ -21,16 +21,6 @@
 
 static const char *TAG = "controller";
 
-static void command_servo(int position, bool remote_stop)
-{
-    esp_err_t err = servo_set_position(position);
-    if (err != ESP_OK) {
-        // Require a local clear after reboot if the PWM command could not be applied.
-        position_memory_save(0, true, remote_stop);
-        ESP_ERROR_CHECK(err);
-    }
-}
-
 static void log_status(encoder_sample_t encoder, int position, bool stopped,
                        const char *status_label)
 {
@@ -77,12 +67,11 @@ void controller_run(void)
     if (memory_err != ESP_OK) {
         ESP_LOGE(TAG, "NVS load failed: %s", esp_err_to_name(memory_err));
     }
-    bool local_stop = held_at_boot || saved.local_stop || memory_err != ESP_OK;
-    remote_stop_t remote = {.latched = saved.remote_stop};
-    bool save_pending = local_stop && !saved.local_stop &&
-                        !position_memory_save(0, true, remote.latched);
+    bool local_stop = held_at_boot;
+    remote_stop_t remote = {0};
+    bool save_pending = false;
     // Reissue zero with the PCA9685 awake and give the shaft time to return.
-    command_servo(0, remote.latched);
+    ESP_ERROR_CHECK(servo_set_position(0));
     const uint64_t zero_started = (uint64_t)(esp_timer_get_time() / 1000);
     bool stopped = true;
     encoder_set_state(true, 0);
@@ -92,11 +81,12 @@ void controller_run(void)
     if (radio_err != ESP_OK) ESP_LOGE(TAG, "ESP-NOW: %s", esp_err_to_name(radio_err));
 
     int position = 0;
-    int remembered = !local_stop && !remote.latched && saved.has_record ? saved.position : -1;
+    int remembered = !local_stop && saved.has_record ? saved.position : -1;
     const char *status_label = display_status_label(&remote, zero_started, local_stop, true);
     display_start(position, status_label, remembered);
 
     uint64_t last_log = (uint64_t)(esp_timer_get_time() / 1000);
+    bool detector_online = false;
     const TickType_t period = (LOOP_MS * configTICK_RATE_HZ + 999) / 1000;
     vTaskPrioritySet(NULL, 2);
     ESP_LOGI(TAG, "Control loop ready");
@@ -104,18 +94,19 @@ void controller_run(void)
     for (;;) {
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
         stop_message_t incoming;
-        bool was_remote_stop = remote.latched;
         bool receipt_due = esp_now_stop_receive(&incoming) &&
-                           remote_stop_accept(&remote, incoming, now) &&
-                           incoming.kind == STOP_UPDATE;
+                           remote_stop_accept(&remote, incoming, now);
 
-        bool local_changed = false;
+        bool live = remote_stop_live(&remote, now);
+        if (live != detector_online) {
+            detector_online = live;
+            ESP_LOGI(TAG, "%s", live ? "Detector link up" : "Detector link lost");
+        }
         if (stop_button_pressed_event()) {
             if (remote.latched) {
                 remote_stop_press(&remote, now);
             } else {
                 local_stop = !local_stop;
-                local_changed = true;
             }
         }
 
@@ -133,22 +124,21 @@ void controller_run(void)
         bool position_changed = next_position != position;
         if (stop_changed || position_changed) {
             position = next_position;
-            command_servo(position, remote.latched);
+            ESP_ERROR_CHECK(servo_set_position(position));
         }
 
-        // Persist remote and local stops independently, including during link loss.
-        if (position_changed || local_changed || was_remote_stop != remote.latched) {
-            remembered = -1;
-            save_pending = !position_memory_save(position, local_stop, remote.latched);
-        }
-
-        // Acknowledge only after applying the command and saving any latch change.
-        if (receipt_due && !save_pending) {
+        // Confirm both changes and heartbeats after applying the received state.
+        if (receipt_due) {
             incoming.kind = STOP_RECEIPT;
             esp_now_stop_send(incoming);
         }
         stop_message_t button;
         if (remote_stop_next_button(&remote, now, &button)) esp_now_stop_send(button);
+
+        if ((stop_changed && stopped) || position_changed) remembered = -1;
+        if (position_changed && memory_err == ESP_OK) {
+            save_pending = !position_memory_save(position);
+        }
 
         const char *next_label = display_status_label(&remote, now, local_stop, returning_to_zero);
         if (position_changed || next_label != status_label) {
@@ -157,7 +147,7 @@ void controller_run(void)
         }
 
         if (now - last_log >= LOG_INTERVAL_MS) {
-            if (save_pending) save_pending = !position_memory_save(position, local_stop, remote.latched);
+            if (save_pending) save_pending = !position_memory_save(position);
             log_status(encoder, position, stopped, status_label);
             last_log = now;
         }
