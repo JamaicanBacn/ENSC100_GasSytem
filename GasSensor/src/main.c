@@ -85,7 +85,7 @@ static esp_err_t init_adc(void)
 
     const adc_oneshot_chan_cfg_t channel = {
         .bitwidth = ADC_BITWIDTH_12,
-        .atten = ADC_ATTEN_DB_11,
+        .atten = ADC_ATTEN_DB_12,
     };
     err = adc_oneshot_config_channel(adc, MQ2_ADC, &channel);
     if (err != ESP_OK) return err;

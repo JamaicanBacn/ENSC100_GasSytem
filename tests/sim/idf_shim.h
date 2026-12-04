@@ -79,7 +79,7 @@ esp_err_t gpio_config(const gpio_config_t *config);
 esp_err_t gpio_set_level(int pin, int level);
 int gpio_get_level(int pin);
 
-enum { ADC_UNIT_1, ADC_BITWIDTH_12, ADC_ATTEN_DB_11, ADC_CHANNEL_6, ADC_CHANNEL_7 };
+enum { ADC_UNIT_1, ADC_BITWIDTH_12, ADC_ATTEN_DB_12, ADC_CHANNEL_6, ADC_CHANNEL_7 };
 typedef struct { int unit_id; } adc_oneshot_unit_init_cfg_t;
 typedef struct { int bitwidth, atten; } adc_oneshot_chan_cfg_t;
 typedef int adc_oneshot_unit_handle_t;
