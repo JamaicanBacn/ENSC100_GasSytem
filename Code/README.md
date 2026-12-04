@@ -59,8 +59,8 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 - On every boot, the controller commands the calibrated minimum pulse again
   after the PCA9685 wakes. The LCD shows `RETURNING TO 0` during a one-second
   hold. Encoder movement starts at zero afterward, including while offline or
-  during detector warm-up, if both stop latches are clear.
-  NVS remembers the previous command and both stop latches.
+  during detector warm-up. Each boot clears old stop latches. Holding the
+  encoder button during boot still initiates a local stop.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
 - LCD estimates servo travel from the measured endpoint span, about 160 degrees
@@ -74,8 +74,7 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
   The detector owns its remote latch and the controller preserves the local latch separately.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
-  NVS saves the software latch across normal power cycles, but an interrupted or failed
-  write may leave an earlier record. Loss of power may leave the physical shaft in place.
+  Loss of power may leave the physical shaft in place.
   The PCA9685 can keep generating the last PWM command while it is powered
   during an ESP32 reset or loss of I²C communication.
   Never rely on this as a real burner shutdown mechanism.
@@ -110,27 +109,29 @@ command percentage. Rebuild the servo firmware after changing calibration.
 
 ## Position memory
 
-NVS stores the commanded detent and both stop latches in one integer key, servo_state/command.
+NVS stores the last commanded detent for display in `servo_state/command`.
 A changed command is committed to flash immediately; unchanged values are not rewritten.
 If a commit fails, the firmware logs the error and retries once per second while NVS is
 available. The most recent command can be lost if power is cut before the commit finishes.
-A flash erase removes saved data. NVS initialization/read failures start in stop mode;
-the firmware never automatically erases the partition. NVS includes wear leveling, but
-flash endurance is finite. This is command memory, not actual shaft feedback.
+A flash erase removes saved data. NVS initialization or read failures disable
+position history for that run. The controller starts at zero and accepts
+manual commands. NVS includes wear leveling, but flash endurance is finite.
 
 ## ESP-NOW link
 
 The controller listens to the paired gas detector on channel 1. With no
 detector link, the LCD displays `MANUAL - NO LINK` and the encoder works
 for bench testing. A received test, gas alarm, or detector fault commands
-the servo to zero. The remote stop stays latched through link loss, warm-up,
-and servo reboot until a ready message from the detector clears it. See
+the servo to zero. During that run, the stop stays latched through link loss
+and detector warm-up until a ready message clears it. A servo reboot starts
+a fresh run at zero. See
 [detector setup and pairing](../GasSensor/README.md).
 
 A detector update applies its stop state before the controller sends a receipt.
 Retries are limited to four attempts. A one-second status heartbeat lets either
-board recover from dropped packets. Heartbeats and receipts do not trigger
-responses. Encoder presses during a detector stop target its current event
+board recover from dropped packets. The servo also sends a receipt for each
+valid heartbeat. The detector uses these receipts to track the link. Encoder
+presses during a detector stop target its current event
 and revision, so a delayed test-clear cannot act on a newer gas alarm.
 
 ## Firmware layout

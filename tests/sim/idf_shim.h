@@ -13,7 +13,9 @@ enum {
     ESP_ERR_NO_MEM,
     ESP_ERR_NVS_NOT_FOUND,
 };
-#define ESP_IDF_VERSION_MAJOR 5
+#define ESP_IDF_VERSION_MAJOR 6
+#define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
+#define ESP_IDF_VERSION ESP_IDF_VERSION_VAL(ESP_IDF_VERSION_MAJOR, 1, 0)
 #define ESP_ERROR_CHECK(expr) assert((expr) == ESP_OK)
 #define MACSTR "%02x:%02x:%02x:%02x:%02x:%02x"
 #define MAC2STR(m) (m)[0], (m)[1], (m)[2], (m)[3], (m)[4], (m)[5]
@@ -93,8 +95,7 @@ enum { NVS_READWRITE };
 typedef int nvs_handle_t;
 esp_err_t nvs_flash_init(void);
 esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle);
-esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value);
-esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value);
 esp_err_t nvs_get_u32(nvs_handle_t handle, const char *key, uint32_t *value);
 esp_err_t nvs_set_u32(nvs_handle_t handle, const char *key, uint32_t value);
 esp_err_t nvs_commit(nvs_handle_t handle);
+void nvs_close(nvs_handle_t handle);

@@ -15,11 +15,9 @@ static void exchange(detector_link_t *link, remote_stop_t *remote, uint32_t now)
     stop_message_t outgoing;
     assert(detector_link_next(link, now, &outgoing));
     assert(remote_stop_accept(remote, outgoing, now));
-    if (outgoing.kind == STOP_UPDATE) {
-        outgoing.kind = STOP_RECEIPT;
-        assert(!detector_link_receive(link, outgoing));
-        assert(link->attempts == STOP_MAX_ATTEMPTS);
-    }
+    outgoing.kind = STOP_RECEIPT;
+    assert(!detector_link_receive(link, outgoing, now));
+    assert(link->attempts == STOP_MAX_ATTEMPTS && detector_link_live(link, now));
 }
 
 static void test_packets_and_retries(void)
@@ -44,6 +42,12 @@ static void test_packets_and_retries(void)
     }
     uint32_t heartbeat = (STOP_MAX_ATTEMPTS - 1) * STOP_RETRY_MS + STOP_HEARTBEAT_MS;
     assert(detector_link_next(&link, heartbeat, &decoded) && decoded.kind == STOP_STATUS);
+    assert(!detector_link_live(&link, heartbeat));
+    stop_message_t receipt = decoded;
+    receipt.kind = STOP_RECEIPT;
+    assert(!detector_link_receive(&link, receipt, heartbeat));
+    assert(detector_link_live(&link, heartbeat));
+    assert(!detector_link_live(&link, heartbeat + STOP_LINK_TIMEOUT_MS));
 
     remote_stop_t remote = {0};
     assert(remote_stop_accept(&remote, decoded, heartbeat));
@@ -69,7 +73,7 @@ static void test_buttons_and_alarm(void)
     detector_link_t link = {.snapshot.session = 1};
     remote_stop_t remote = {0};
     gas_alarm_t gas;
-    gas_alarm_init(&gas, 0, GAS_LATCH_NONE);
+    gas_alarm_init(&gas, 0);
 
     assert(!remote.latched);
     assert(!remote_stop_live(&remote, 0));
@@ -96,10 +100,10 @@ static void test_buttons_and_alarm(void)
     assert(remote_stop_press(&remote, t));
     stop_message_t button;
     assert(remote_stop_next_button(&remote, t, &button));
-    assert(detector_link_receive(&link, button));
+    assert(detector_link_receive(&link, button, t));
     gas_alarm_press(&gas, false, t);
     update(&link, &gas);
-    assert(!detector_link_receive(&link, button));
+    assert(!detector_link_receive(&link, button, t));
     exchange(&link, &remote, ++t);
     assert(!remote.latched);
     assert(!remote_stop_next_button(&remote, t + STOP_RETRY_MS, &button));
@@ -112,7 +116,7 @@ static void test_buttons_and_alarm(void)
     assert(remote_stop_next_button(&remote, t, &button));
     gas_alarm_press(&gas, true, t);
     update(&link, &gas);
-    assert(!detector_link_receive(&link, button));
+    assert(!detector_link_receive(&link, button, t));
     exchange(&link, &remote, ++t);
     assert(!remote.latched);
 
@@ -124,17 +128,17 @@ static void test_buttons_and_alarm(void)
     assert(remote_stop_next_button(&remote, t, &button));
     gas_alarm_sample(&gas, ++t, 750, 500); // MQ-5 alone can trip.
     update(&link, &gas);
-    assert(!detector_link_receive(&link, button));
+    assert(!detector_link_receive(&link, button, t));
     exchange(&link, &remote, t);
     assert(gas_alarm_phase(&gas) == STOP_GAS);
     assert(remote.latched);
 
     assert(remote_stop_press(&remote, t));
     assert(remote_stop_next_button(&remote, t, &button));
-    assert(detector_link_receive(&link, button));
+    assert(detector_link_receive(&link, button, t));
     gas_alarm_press(&gas, false, t);
     update(&link, &gas);
-    assert(!detector_link_receive(&link, button));
+    assert(!detector_link_receive(&link, button, t));
     exchange(&link, &remote, ++t);
     assert(gas_alarm_phase(&gas) == STOP_ACKNOWLEDGED);
     gas_alarm_press(&gas, true, t);
@@ -162,27 +166,22 @@ static void test_buttons_and_alarm(void)
     exchange(&link, &remote, ++t);
     assert(!remote.latched);
 
-    // A continuing alarm is still a stop after the detector reboots.
-    stop_message_t old_ready = remote.snapshot;
-    gas_alarm_init(&gas, t, GAS_LATCH_REAL);
-    link = (detector_link_t){.snapshot.session = 2};
+    // A fresh detector boot sends warm-up, then samples again before reporting ready.
+    gas_alarm_sample(&gas, ++t, 1100, 500);
     update(&link, &gas);
-    exchange(&link, &remote, ++t);
+    exchange(&link, &remote, t);
     assert(remote.latched);
-    assert(!remote_stop_accept(&remote, old_ready, t));
+    gas_alarm_init(&gas, ++t);
+    link = (detector_link_t){.snapshot.session = 2};
+    assert(gas_alarm_phase(&gas) == STOP_WARMING);
+    update(&link, &gas);
+    exchange(&link, &remote, t);
     assert(remote.latched);
-
-    stop_message_t warming = {.kind = STOP_UPDATE, .phase = STOP_WARMING,
-                               .session = 3, .revision = 1};
-    assert(remote_stop_accept(&remote, warming, ++t));
-    assert(remote.latched);
-    warming.phase = STOP_READY;
-    ++warming.revision;
-    assert(remote_stop_accept(&remote, warming, ++t));
+    t += GAS_WARMUP_MS;
+    gas_alarm_sample(&gas, t, 750, 200);
+    update(&link, &gas);
+    exchange(&link, &remote, t);
     assert(!remote.latched);
-    gas_alarm_press(&gas, true, t);
-    gas_alarm_press(&gas, true, t);
-    assert(gas_alarm_phase(&gas) == STOP_ACKNOWLEDGED);
 }
 
 int main(void)

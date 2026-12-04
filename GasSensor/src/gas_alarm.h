@@ -25,7 +25,7 @@ typedef struct {
     bool fault;
 } gas_alarm_t;
 
-void gas_alarm_init(gas_alarm_t *alarm, uint32_t now, gas_latch_t saved);
+void gas_alarm_init(gas_alarm_t *alarm, uint32_t now);
 bool gas_alarm_can_sample(const gas_alarm_t *alarm, uint32_t now);
 void gas_alarm_sample(gas_alarm_t *alarm, uint32_t now, int mq2, int mq5);
 void gas_alarm_press(gas_alarm_t *alarm, bool local_press, uint32_t now);

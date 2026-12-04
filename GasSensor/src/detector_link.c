@@ -14,12 +14,21 @@ bool detector_link_update(detector_link_t *link, stop_phase_t phase, uint32_t ev
     return true;
 }
 
-bool detector_link_receive(detector_link_t *link, stop_message_t incoming)
+bool detector_link_receive(detector_link_t *link, stop_message_t incoming, uint32_t now)
 {
     if (!stop_same_snapshot(incoming, link->snapshot)) return false;
 
-    if (incoming.kind == STOP_RECEIPT) link->attempts = STOP_MAX_ATTEMPTS;
+    if (incoming.kind == STOP_RECEIPT) {
+        link->attempts = STOP_MAX_ATTEMPTS;
+        link->last_receipt = now;
+        link->has_receipt = true;
+    }
     return incoming.kind == STOP_BUTTON && stop_phase_has_button_action(incoming.phase);
+}
+
+bool detector_link_live(const detector_link_t *link, uint32_t now)
+{
+    return link->has_receipt && now - link->last_receipt < STOP_LINK_TIMEOUT_MS;
 }
 
 bool detector_link_next(detector_link_t *link, uint32_t now, stop_message_t *message)
