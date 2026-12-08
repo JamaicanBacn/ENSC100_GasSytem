@@ -90,7 +90,7 @@ without a report. A missing USB hub heartbeat also marks previous readings
 offline. The servo link has its own status, so a sensor can report live
 readings while its servo link is offline.
 
-The **Motors** table shows each output's own heartbeat, PCA9685 availability,
+The **Motors** table shows each output's own heartbeat, PWM driver availability,
 stop reason, detector link, and commanded PWM pulse. The PWM command is a
 setpoint. Physical travel requires separate position feedback.
 

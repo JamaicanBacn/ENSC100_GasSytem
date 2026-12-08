@@ -43,7 +43,8 @@ button components.
    Record the `Station MAC:` printed by each board.
 3. Create or update `Code/components/wireless_stop/network_peers.local.h`.
    Enter the actual addresses recorded above. This example puts both servos on
-   the same controller, with MQ-2 wired to PCA9685 output 0 and MQ-5 to output 1.
+   the same controller. MQ-2 is assigned to output 0 (GPIO5), and MQ-5
+   is assigned to output 1 (GPIO19).
 
    ```c
    #pragma once

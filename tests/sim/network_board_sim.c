@@ -461,7 +461,10 @@ void servo_init(unsigned outputs)
 esp_err_t servo_set_position(unsigned output, int position)
 {
     assert(pwm_outputs & (1U << output));
-    assert(!encoder_blocked || position == 0);
+    if (encoder_blocked) {
+        int previous = network_has_sensor_routes() && output == MQ5_SERVO_OUTPUT ? mq5_detents : pwm_detents;
+        assert(position == 0 || position == previous - 1);
+    }
     if (network_has_sensor_routes() && output == MQ5_SERVO_OUTPUT) {
         mq5_detents = position;
     } else {
@@ -647,6 +650,8 @@ static void test_routed_outputs(void)
     advance(2200);
     assert(pwm_detents == 0 && mq5_detents == 6 && !encoder_blocked);
     assert(channel_reports[STOP_ROUTE_MQ2].phase == STOP_GAS);
+    // The detector can publish a pending receipt while the servo is still moving.
+    advance(STOP_HEARTBEAT_MS);
     assert(channel_reports[STOP_ROUTE_MQ2].servo_state == SENSOR_SERVO_APPLIED);
     assert(channel_reports[STOP_ROUTE_MQ5].phase == STOP_READY);
     assert(motor_reports[MQ2_SERVO_OUTPUT].flags & MOTOR_STOPPED);
@@ -658,6 +663,7 @@ static void test_routed_outputs(void)
     advance(2200);
     assert(pwm_detents == 0 && mq5_detents == 0 && encoder_blocked);
     assert(channel_reports[STOP_ROUTE_MQ5].phase == STOP_GAS);
+    advance(STOP_HEARTBEAT_MS);
     assert(channel_reports[STOP_ROUTE_MQ5].servo_state == SENSOR_SERVO_APPLIED);
     press(SERVO);
 
@@ -700,8 +706,9 @@ static void test_routed_outputs(void)
     valve_sensor_t sensor = {.channel = STOP_ROUTE_MQ5};
     memcpy(sensor.mac, boards[DETECTOR].mac, sizeof(sensor.mac));
     assign_valve(MQ2_SERVO_OUTPUT, sensor, VALVE_ROUTE_APPLIED);
-    assert(pwm_detents == 0);
+    assert(pwm_detents == 6);
     advance(1200);
+    assert(pwm_detents == 0);
     requested_detents = 5;
     advance(10);
     assert(pwm_detents == 5);
@@ -853,7 +860,17 @@ int main(int argc, char **argv)
     press(DETECTOR);
     assert(!servo_status && drops == 1);
     advance(200);
+    assert(servo_status && strcmp(servo_status, "TEST STOP") == 0);
+    assert(encoder_blocked && pwm_detents > 0 && pwm_detents < 6);
+    unsigned output = network_routes[STOP_ROUTE_LEGACY].output;
+    assert(motor_reports[output].state == MOTOR_STATE_HOMING);
+    int closing_position = pwm_detents;
+    advance(50);
+    assert(pwm_detents == closing_position - 1);
+    advance(300);
     expect_stop("TEST STOP");
+    assert(motor_reports[output].state == MOTOR_STATE_SENSOR_STOP);
+    puts("Simulated stop: immediate encoder lock, paced motion, and final zero command passed.");
 
     drop_test_button = true;
     duplicate_test_button = true;

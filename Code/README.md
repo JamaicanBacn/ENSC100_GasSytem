@@ -17,32 +17,27 @@ GPIO35 has no internal pull-up. If the encoder has a bare switch contact or
 an open-drain DT output without a pull-up on the module, connect a 10 kΩ
 resistor between DT and 3.3 V.
 
-Connect the Adafruit PCA9685 servo board as follows. With all six address
-jumpers open, its 7-bit I²C address is `0x40`.
+Disconnect the PCA9685 wiring and run the servo signal directly from the
+ESP32's 50 Hz PWM output.
 
-| PCA9685 terminal | Connection |
+| Servo connection | Wiring |
 |---|---|
-| SDA | ESP32 GPIO18 |
-| SCL | ESP32 GPIO5 |
-| OE (output enable) | GND to enable outputs |
-| VCC | ESP32 3.3 V logic supply |
-| GND | ESP32 and servo supply common ground |
-| V+ | Separate regulated supply rated for the servo |
-| Output labeled 1 | Servo plug, aligned with signal, V+, and GND |
+| First servo signal | GPIO5 (dashboard output 0 with the project pairing) |
+| Optional second servo signal | GPIO19 (dashboard output 1 with the project pairing) |
+| Servo power | Separate regulated supply rated for the servo |
+| Servo ground | Ground on both the servo supply and ESP32 |
 
-The servo board labels its outputs 0–15. In the single-servo setup, plug the servo into the header
-labeled **1**.
-
-For two routed outputs, use the headers specified in the
-[detector pairing configuration](../GasSensor/README.md#build-and-pair).
+A controller configured for one output uses GPIO5 regardless of its dashboard
+output number. For a servo input that requires more than 3.3 V, use a suitable
+logic buffer on the signal.
 One encoder adjusts the enabled outputs on a shared controller. A remote
 stop forces only its assigned output to zero. The USB serial log and dashboard
 report each output independently.
 
 ## Behaviour
 
-- On every boot, the controller commands the calibrated minimum pulse again
-  after the PCA9685 wakes. The controller holds this command for one second
+- On every boot, the controller starts PWM at the calibrated minimum pulse
+  and holds this command for one second
   before accepting encoder input, including while offline or
   during detector warm-up. Each boot clears old stop latches. Holding the
   encoder button during boot still initiates a local stop.
@@ -51,17 +46,19 @@ report each output independently.
 - The USB serial log reports the estimated servo angle and pulse command for
   each output. The estimate uses the measured endpoint span, about 160 degrees
   on the current bench servo.
-- The PCA9685 starts at the minimum pulse after its oscillator initializes.
-  The reported PWM pulse width is nominal and is rounded to a PCA9685 tick.
+- The reported PWM pulse width is nominal and is rounded to a hardware PWM tick.
 - The encoder button toggles the local stop latch when no remote stop is active. Rotation
   is discarded while stopped. Clearing a stop returns control at zero.
+- A stop during bench operation locks the affected output immediately and
+  moves its command toward zero by one detent every 50 ms. A full-range
+  return takes about one second of commands. The servo's actual travel depends
+  on its speed and load. The controller confirms a remote stop after it writes
+  the zero PWM command.
 - During a detector alarm, the encoder button sends a press to the detector.
   The detector owns its remote latch and the controller preserves the local latch separately.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
   Loss of power may leave the physical shaft in place.
-  The PCA9685 can keep generating the last PWM command while it is powered
-  during an ESP32 reset or loss of I²C communication.
   Never rely on this as a real burner shutdown mechanism.
 - The bench pulse range is 544–2400us by default.
   These are not guaranteed safe endpoints for every clone. Test unloaded; if
@@ -120,7 +117,7 @@ and revision, so a delayed test-clear cannot act on a newer gas alarm.
 | Directory | Responsibility |
 |---|---|
 | `src/` | ESP32 entry point, controller loop, and remote stop handling |
-| `components/servo_control/` | Encoder, PCA9685 servo PWM, and shared detent range |
+| `components/servo_control/` | Encoder, ESP32 servo PWM, and shared detent range |
 | `components/local_button/` | Debounced active-low GPIO27 button |
 | `components/position_storage/` | NVS storage for the last commanded position |
 | `components/wireless_stop/` | ESP-NOW transport, peer configuration, and shared wire protocol |
@@ -148,8 +145,8 @@ the PWM command for each assigned output once per second.
   disconnect SW for an unloaded bench test; GPIO27's pull-up should read 1.
 - Turn encoder: edges should increase; angle changes after valid quadrature
   detents. If edges are flat, inspect CLK/DT wiring and common ground.
-- If PCA9685 writes fail, check SDA, SCL, VCC, ground, and the address jumpers.
-- If PWM changes but the servo does not move, check V+ and the plug on output 1.
+- If PWM changes but the servo does not move, check the servo supply, signal
+  connection, and common ground.
 - Boot logs include the reset reason and ESP-IDF uptime timestamps. If the boot
   banner repeats or a brownout appears, use a separate servo supply. If upload
   completes but boot is delayed, press EN once (not BOOT) and compare timestamps.

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent
 SENSOR_TIMEOUT = 5
 MOTOR_TIMEOUT = 5
 HUB_TIMEOUT = 4
-MOTOR_DETAILS = (None, "PCA9685 unavailable", "Accepting encoder input", "Returning to zero",
+MOTOR_DETAILS = (None, "PWM driver unavailable", "Accepting encoder input", "Returning to zero",
                  "Stopped by sensor", "Local stop active", "Waiting for detector", "Monitor only",
                  "Routing storage fault")
 DEVICE_KINDS = {"S": "Detector", "M": "Valve controller"}
@@ -397,6 +397,8 @@ class Telemetry:
                     state = "Offline"
                 elif not report.driver_ready:
                     state = "Driver unavailable"
+                elif report.detail == 3:
+                    state = MOTOR_DETAILS[report.detail]
                 else:
                     state = "Stopped" if report.stopped else "Ready"
                 motors.append({

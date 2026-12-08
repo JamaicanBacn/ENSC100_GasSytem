@@ -21,6 +21,7 @@
 #define LOOP_MS 10
 #define LOG_INTERVAL_MS 1000
 #define STARTUP_ZERO_HOLD_MS 1000
+#define STOP_STEP_MS 50  // About one second for the full bench travel.
 #define ENCODER_TRAVEL_DEG 360
 
 static const char *TAG = "controller";
@@ -62,7 +63,9 @@ static const char *controller_status_label(const remote_stop_t *remote, uint64_t
 
 typedef struct {
     remote_stop_t remote;
+    uint64_t last_stop_step;
     int position;
+    bool receipt_pending;
     bool stopped;
     bool online;
     bool overridden;
@@ -92,6 +95,7 @@ static void apply_route(servo_output_t *motor, valve_route_t route, const uint8_
         } else {
             motor->sensor = route.sensor;
             motor->remote = (remote_stop_t){0};
+            motor->receipt_pending = false;
             motor->overridden = true;
             motor->routing_fault = false;
         }
@@ -105,9 +109,15 @@ static bool motor_waiting_for_sensor(const servo_output_t *motor, uint64_t now)
            (!remote_stop_live(&motor->remote, now) || motor->remote.snapshot.phase == STOP_WARMING);
 }
 
+static bool motor_closing(const servo_output_t *motor)
+{
+    return motor->stopped && motor->position > 0;
+}
+
 static motor_state_t motor_report_state(const servo_output_t *motor, bool waiting_for_sensor,
                                         bool local_stop, bool returning_to_zero)
 {
+    if (motor_closing(motor)) return MOTOR_STATE_HOMING;
     if (motor->routing_fault) return MOTOR_STATE_ROUTING_FAULT;
     if (motor->remote.latched) return MOTOR_STATE_SENSOR_STOP;
     if (local_stop) return MOTOR_STATE_LOCAL_STOP;
@@ -135,7 +145,7 @@ void controller_run(void)
         if (!assigned) continue;
         unsigned output_bit = 1U << mapping->output;
         if (outputs & output_bit) {
-            ESP_LOGE(TAG, "PCA9685 output %u assigned more than once", mapping->output);
+            ESP_LOGE(TAG, "Servo output %u assigned more than once", mapping->output);
             return;
         }
         outputs |= output_bit;
@@ -202,7 +212,7 @@ void controller_run(void)
     const uint64_t zero_started = (uint64_t)(esp_timer_get_time() / 1000);
     bool dial_blocked = true;
     encoder_set_state(true, 0);
-    // A detector may have sent snapshots while the I2C driver was unavailable.
+    // A detector may have sent snapshots during initialization.
     stop_message_t queued;
     while (esp_now_stop_receive(&queued)) {}
     valve_event_t event;
@@ -216,12 +226,11 @@ void controller_run(void)
 
     for (;;) {
         uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
-        bool receipt_due[STOP_ROUTE_COUNT] = {0};
         stop_message_t incoming;
         while (esp_now_stop_receive(&incoming)) {
             if (!motors[incoming.route].overridden &&
                 remote_stop_accept(&motors[incoming.route].remote, incoming, now)) {
-                receipt_due[incoming.route] = true;
+                motors[incoming.route].receipt_pending = true;
             }
         }
 
@@ -266,7 +275,8 @@ void controller_run(void)
             if (motor->remote.latched) {
                 ++alarm_count;
                 if (pressed && !motor->overridden) remote_stop_press(&motor->remote, now);
-            } else if (assigned_routes[route] && (motor->routing_fault || motor_waiting_for_sensor(motor, now))) {
+            } else if (assigned_routes[route] &&
+                       (motor_closing(motor) || motor->routing_fault || motor_waiting_for_sensor(motor, now))) {
                 ++alarm_count;
             }
         }
@@ -288,10 +298,17 @@ void controller_run(void)
             if (!assigned_routes[route]) continue;
             servo_output_t *motor = &motors[route];
             bool waiting_for_sensor = motor_waiting_for_sensor(motor, now);
-            bool stopped = stop_all || motor->remote.latched || motor->routing_fault || waiting_for_sensor;
+            bool was_closing = motor_closing(motor);
+            bool stopped = stop_all || motor->remote.latched || motor->routing_fault ||
+                           waiting_for_sensor || was_closing;
             bool stop_changed = stopped != motor->stopped;
             int position = motor->position;
-            if (stopped || stop_changed) {
+            if (stopped) {
+                if (position > 0 && (stop_changed || now - motor->last_stop_step >= STOP_STEP_MS)) {
+                    --position;
+                    motor->last_stop_step = now;
+                }
+            } else if (stop_changed) {
                 position = 0;
             } else if (motor_count == 1 || dial_changed) {
                 position = encoder.position;
@@ -303,16 +320,17 @@ void controller_run(void)
             motor->position = position;
             motor->stopped = stopped;
 
-            // Confirm only after the requested output has been updated.
-            if (receipt_due[route]) {
+            // Confirm a stop after the final zero command reaches the PWM driver.
+            if (motor->receipt_pending && !motor_closing(motor)) {
                 stop_message_t receipt = motor->remote.snapshot;
                 receipt.kind = STOP_RECEIPT;
                 esp_now_stop_send(receipt);
+                motor->receipt_pending = false;
             }
             stop_message_t button;
             if (remote_stop_next_button(&motor->remote, now, &button)) esp_now_stop_send(button);
 
-            if (moved && route == primary && memory_err == ESP_OK) {
+            if (moved && !motor_closing(motor) && route == primary && memory_err == ESP_OK) {
                 save_pending = !position_memory_save(position);
             }
 
@@ -326,6 +344,8 @@ void controller_run(void)
             }
             if (log_due) {
                 log_status(output, encoder, position, stopped, status);
+            }
+            if (log_due || stop_changed || was_closing != motor_closing(motor)) {
                 dashboard_bridge_update_motor((motor_report_t){.output = output,
                     .flags = MOTOR_DRIVER_READY | (stopped ? MOTOR_STOPPED : 0) |
                              (motor->online ? MOTOR_DETECTOR_ONLINE : 0),
@@ -334,7 +354,9 @@ void controller_run(void)
             }
         }
         if (log_due) {
-            if (save_pending) save_pending = !position_memory_save(motors[primary].position);
+            if (save_pending && !motor_closing(&motors[primary])) {
+                save_pending = !position_memory_save(motors[primary].position);
+            }
             last_log = now;
         }
 

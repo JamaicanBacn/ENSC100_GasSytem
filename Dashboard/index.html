@@ -204,7 +204,8 @@ function showValves(motors, sensors) {
       ui.choicesKey = choicesKey;
     }
     ui.badge.textContent = motor.state;
-    ui.badge.className = "badge " + ({Ready: "ready", Stopped: "attention", "Driver unavailable": "alert"}[motor.state] || "");
+    ui.badge.className = "badge " + ({Ready: "ready", Stopped: "attention", "Returning to zero": "attention",
+      "Driver unavailable": "alert"}[motor.state] || "");
     const current = !motor.route_known ? "Awaiting assignment report" : applied === "none" ? "Monitor only" : sensorName(applied);
     ui.current.replaceChildren("Active assignment · ", element("strong", current));
     if (ui.draft === applied || (ui.draft && !choices.some(([id]) => id === ui.draft))) ui.draft = null;
@@ -287,9 +288,9 @@ function render({hub, sensors, motors, devices = []}) {
     label.scope = "row";
     label.append(element("small", motor.mac));
     const state = document.createElement("td");
-    const category = {Ready: "ready", Stopped: "attention", "Driver unavailable": "alert"};
+    const category = {Ready: "ready", Stopped: "attention", "Returning to zero": "attention", "Driver unavailable": "alert"};
     state.append(element("span", motor.state, "badge " + (category[motor.state] || "")));
-    if (motor.detail) state.append(element("small", motor.detail));
+    if (motor.detail && motor.detail !== motor.state) state.append(element("small", motor.detail));
     const pulse = motor.pulse_us === null ? "—" : motor.pulse_us + " µs";
     const link = motor.detector_online === null ? "—" : motor.detector_online ? "Online" : "Offline";
     row.append(label, state, element("td", pulse, "reading"), element("td", link),
