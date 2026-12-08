@@ -1,4 +1,4 @@
-# Encoder / servo / LCD bench test
+# Encoder and servo bench test
 
 ESP32 ESP-IDF, PlatformIO. For an unloaded servo or disconnected dummy
 mechanism only. Not a safety-rated appliance controller.
@@ -8,77 +8,59 @@ mechanism only. Not a safety-rated appliance controller.
 | Device | Terminal | ESP32 connection |
 |---|---|---|
 | Encoder | A / CLK | GPIO32 |
-| Encoder | B / DT | GPIO33 |
+| Encoder | B / DT | GPIO35 |
 | Encoder | SW | GPIO27 |
 | Encoder | GND | GND |
 | Encoder module | + | 3.3V |
 
-Connect the Adafruit PCA9685 servo board as follows. With all six address
-jumpers open, its 7-bit I²C address is `0x40`.
+GPIO35 has no internal pull-up. If the encoder has a bare switch contact or
+an open-drain DT output without a pull-up on the module, connect a 10 kΩ
+resistor between DT and 3.3 V.
 
-| PCA9685 terminal | Connection |
+Disconnect the PCA9685 wiring and run the servo signal directly from the
+ESP32's 50 Hz PWM output.
+
+| Servo connection | Wiring |
 |---|---|
-| SDA | ESP32 GPIO18 |
-| SCL | ESP32 GPIO5 |
-| OE (output enable) | GND to enable outputs |
-| VCC | ESP32 3.3 V logic supply |
-| GND | ESP32 and servo supply common ground |
-| V+ | Separate regulated supply rated for the servo |
-| Output labeled 1 | Servo plug, aligned with signal, V+, and GND |
+| First servo signal | GPIO5 (dashboard output 0 with the project pairing) |
+| Optional second servo signal | GPIO19 (dashboard output 1 with the project pairing) |
+| Servo power | Separate regulated supply rated for the servo |
+| Servo ground | Ground on both the servo supply and ESP32 |
 
-The servo board labels its outputs 0–15. Plug the servo into the header
-labeled **1**.
-
-LCD assumes a standard HD44780-compatible 16x2 display with 16-pin header.
-Check labels/datasheet before wiring; the header alone does not identify voltage.
-
-| LCD pin | Name | Connection |
-|---|---|---|
-| 1 | VSS | GND |
-| 2 | VDD | Rated LCD supply (typically 5V) |
-| 3 | VO | Contrast potentiometer wiper |
-| 4 | RS | GPIO19 |
-| 5 | RW | GND (write-only) |
-| 6 | E | GPIO21 |
-| 7–10 | D0–D3 | Unconnected |
-| 11 | D4 | GPIO22 |
-| 12 | D5 | GPIO23 |
-| 13 | D6 | GPIO25 |
-| 14 | D7 | GPIO26 |
-| 15 | A | Backlight supply through resistor if required |
-| 16 | K | GND |
-
-A contrast potentiometer connects across LCD supply and GND. A spare 1k pot
-can be used for a bench test. Verify the backlight current rating and onboard
-resistor before powering it. For 5V LCD logic, verify 3.3V input-high compatibility;
-if not specified, use a 74HCT/74AHCT level shifter powered at 5V. RW must remain
-grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
+A controller configured for one output uses GPIO5 regardless of its dashboard
+output number. For a servo input that requires more than 3.3 V, use a suitable
+logic buffer on the signal.
+One encoder adjusts the enabled outputs on a shared controller. A remote
+stop forces only its assigned output to zero. The USB serial log and dashboard
+report each output independently.
 
 ## Behaviour
 
-- Boot commands minimum PWM (544us). NVS remembers the last commanded detent and emergency latch.
-  By default, the previous command is shown on the LCD, but is not automatically reapplied.
-  Rotate the encoder to choose a new setting from zero. A stored stop remains latched.
-- The BENCH_RESTORE_ON_BOOT flag in controller.c is disabled by default. Only for a physically
-  disconnected, unloaded test servo, setting it to 1 restores the saved command at boot.
-  Never enable this on an operating heating appliance.
+- On every boot, the controller starts PWM at the calibrated minimum pulse
+  and holds this command for one second
+  before accepting encoder input, including while offline or
+  during detector warm-up. Each boot clears old stop latches. Holding the
+  encoder button during boot still initiates a local stop.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
-- LCD shows nominal servo command angle (0–180 degrees by default). This is not measured feedback. Serial logs report both angles.
-- The PCA9685 starts at the minimum pulse after its oscillator initializes.
-  The reported PWM pulse width is nominal and is rounded to a PCA9685 tick.
-- First debounced button press latches emergency stop and commands 0.
-- Rotation is discarded while stopped, even if the button is released.
-- A separate button press clears the stop at zero, without restoring old heat.
-- LCD displays nominal commanded servo angle, not temperature or verified shaft angle.
+- The USB serial log reports the estimated servo angle and pulse command for
+  each output. The estimate uses the measured endpoint span, about 160 degrees
+  on the current bench servo.
+- The reported PWM pulse width is nominal and is rounded to a hardware PWM tick.
+- The encoder button toggles the local stop latch when no remote stop is active. Rotation
+  is discarded while stopped. Clearing a stop returns control at zero.
+- A stop during bench operation locks the affected output immediately and
+  moves its command toward zero by one detent every 50 ms. A full-range
+  return takes about one second of commands. The servo's actual travel depends
+  on its speed and load. The controller confirms a remote stop after it writes
+  the zero PWM command.
+- During a detector alarm, the encoder button sends a press to the detector.
+  The detector owns its remote latch and the controller preserves the local latch separately.
 - If the encoder switch is held during initialization, start stopped.
 - No independent shaft feedback, verified homing or hardware emergency stop.
-  NVS saves the software latch across normal power cycles, but an interrupted or failed
-  write may leave an earlier record. Loss of power may leave the physical shaft in place.
-  The PCA9685 can keep generating the last PWM command while it is powered
-  during an ESP32 reset or loss of I²C communication.
+  Loss of power may leave the physical shaft in place.
   Never rely on this as a real burner shutdown mechanism.
-- The SG90 test pulse range is 544–2400us (Arduino Servo library defaults).
+- The bench pulse range is 544–2400us by default.
   These are not guaranteed safe endpoints for every clone. Test unloaded; if
   buzzing or binding occurs, disconnect power and narrow the pulse range.
   Start with the previously working 1000–2000us if uncertain, then widen
@@ -86,47 +68,59 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
   physically rotate 360 degrees without an appropriate transmission. Verify
   endpoints unloaded; do not force the servo against its mechanical stops.
 
+## Servo angle calibration
+
+Measure shaft travel from zero to full command with the servo unloaded. The
+serial angle estimate interpolates between those endpoints. The current bench
+measurement was about 160 degrees at 544–2400us.
+To adjust physical travel, consult the servo's specified pulse range and
+test new endpoints in small steps. The minimum pulse also defines the
+controller's stop position.
+
+For a different measurement or pulse range, create the local file
+`components/servo_control/servo_calibration.local.h`, for example:
+
+```c
+#define SERVO_MIN_US 544
+#define SERVO_MAX_US 2400
+#define SERVO_MEASURED_TRAVEL_DEG 160
+```
+
+Set `SERVO_MEASURED_TRAVEL_DEG` to zero while measuring a new pulse range.
+The serial log still reports the command pulse width. Rebuild after changing calibration.
+
 ## Position memory
 
-NVS stores the commanded detent and stop state in one integer key, servo_state/command.
-A changed command is committed to flash immediately; unchanged values are not rewritten.
-If a commit fails, the firmware logs the error and retries once per second while NVS is
-available. The most recent command can be lost if power is cut before the commit finishes.
-A flash erase removes saved data. NVS initialization/read failures start in stop mode;
-the firmware never automatically erases the partition. NVS includes wear leveling, but
-flash endurance is finite. This is command memory, not actual shaft feedback.
+The primary output's last commanded detent is recorded in
+`servo_state/command`. The firmware logs save failures and retries once a
+second. The controller commands zero on startup.
 
-## ESP-NOW receiver module
+## ESP-NOW link
 
-The receiver in `components/wireless_stop/esp_now_stop.c` is idle. The
-controller uses the local button and the stop latch stored in NVS. This
-firmware leaves the Wi-Fi radio off and requires only the controller board.
+The controller listens to the paired gas detector on channel 1. With no
+detector link, the controller logs `MANUAL - NO LINK` and the encoder works
+for bench testing. A received test, gas alarm, or detector fault commands
+the servo to zero. During that run, the stop stays latched through link loss
+and detector warm-up until a ready message clears it. A servo reboot starts
+a fresh run at zero. See
+[detector setup and pairing](../GasSensor/README.md).
 
-The receiver's current bench protocol uses Wi-Fi station mode on channel 1
-and the broadcast address `FF:FF:FF:FF:FF:FF`. It expects four raw bytes.
-
-| Switch state | Payload (hex) |
-|---|---|
-| Stop asserted | `45 53 01 01` |
-| Switch released | `45 53 01 00` |
-
-The module retains the last reported switch state and records any stop
-assertion until it is polled. The controller currently has no packet-driven
-stop or reset path.
-
-This bench protocol uses unencrypted broadcasts and does not verify sender
-identity or detect a missing sender. Keep the servo unloaded and disconnected
-from any appliance or mechanism.
+A detector update applies its stop state before the controller sends a receipt.
+Retries are limited to four attempts. A one-second status heartbeat lets either
+board recover from dropped packets. The servo also sends a receipt for each
+valid heartbeat. The detector uses these receipts to track the link. Encoder
+presses during a detector stop target its current event
+and revision, so a delayed test-clear cannot act on a newer gas alarm.
 
 ## Firmware layout
 
 | Directory | Responsibility |
 |---|---|
-| `src/` | ESP32 entry point and controller loop |
-| `components/servo_control/` | Encoder, stop button, PCA9685 servo PWM, and shared detent range |
-| `components/display/` | Display updates and LCD driver |
-| `components/position_storage/` | NVS storage for the commanded position and stop latch |
-| `components/wireless_stop/` | ESP-NOW receiver reserved for the second board |
+| `src/` | ESP32 entry point, controller loop, and remote stop handling |
+| `components/servo_control/` | Encoder, ESP32 servo PWM, and shared detent range |
+| `components/local_button/` | Debounced active-low GPIO27 button |
+| `components/position_storage/` | NVS storage for the last commanded position |
+| `components/wireless_stop/` | ESP-NOW transport, peer configuration, and shared wire protocol |
 
 Each component declares its sources and dependencies in its own `CMakeLists.txt`.
 
@@ -142,28 +136,20 @@ COM8 is retained; change upload_port if necessary.
 
 ## Diagnostics
 
-The controller prints boot stages and one status line per second at 115200 baud.
-The LCD runs in a separate task using a one-element FreeRTOS queue; no LCD
-operation blocks the control loop. The LCD initialization message only means
-that the write sequence was sent, since RW is tied to GND.
+At 115200 baud, the controller logs boot stages, output state changes, and
+the PWM command for each assigned output once per second.
 
-- SW should read 1 released, 0 pressed. A LOW at boot latches the stop.
-  Release it, then press again to clear. If the button stays LOW, temporarily
+- SW should read 1 released, 0 pressed. A LOW at boot latches the local stop.
+  Once the detector is ready, release SW and then press again to clear the
+  local stop. If the button stays LOW, temporarily
   disconnect SW for an unloaded bench test; GPIO27's pull-up should read 1.
 - Turn encoder: edges should increase; angle changes after valid quadrature
   detents. If edges are flat, inspect CLK/DT wiring and common ground.
-- If PCA9685 writes fail, check SDA, SCL, VCC, ground, and the address jumpers.
-- If PWM changes but the servo does not move, check V+ and the plug on output 1.
+- If PWM changes but the servo does not move, check the servo supply, signal
+  connection, and common ground.
 - Boot logs include the reset reason and ESP-IDF uptime timestamps. If the boot
   banner repeats or a brownout appears, use a separate servo supply. If upload
   completes but boot is delayed, press EN once (not BOOT) and compare timestamps.
-- For more travel, consult the exact positional servo specifications and calibrate
-  safe pulse endpoints on an unloaded servo. Update SERVO_MIN_US, SERVO_MAX_US
-  and SERVO_TRAVEL_DEG together. Do not force a mechanical stop or assume a
-  continuous-rotation servo supports position commands.
-- If LCD is blank, check pin 1 GND, pin 2 rated supply, pin 3 contrast, pin 5
-  grounded RW, and the pin 11–14 data order. Backlight alone is not proof
-  the controller is powered. With typical 5V LCDs, start with VO near GND
-  and adjust. Verify LCD logic voltage compatibility before wiring.
-- LCD updates once per second while idle as well as on state changes.
-- Display shows commands only; it cannot verify physical shutdown.
+- For more travel, use the unloaded bench procedure in
+  [Servo angle calibration](#servo-angle-calibration).
+- The serial log reports commanded PWM. Verify physical movement on an unloaded servo.

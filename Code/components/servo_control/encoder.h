@@ -11,5 +11,6 @@ typedef struct {
 } encoder_sample_t;
 
 void encoder_init(void);
+void encoder_start_input_monitor(void);
 void encoder_set_state(bool stopped, int position);
 encoder_sample_t encoder_sample(void);

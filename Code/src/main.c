@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "encoder.h"
 #include "esp_log.h"
 #include "esp_system.h"
 
@@ -10,5 +11,6 @@ void app_main(void)
         ESP_LOGW("main", "Brownout reset detected: check power supply");
     }
 
+    encoder_start_input_monitor();
     controller_run();
 }

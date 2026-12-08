@@ -1,20 +1,12 @@
 #pragma once
 
-#include <stdbool.h>
 #include "esp_err.h"
+#include "stop_protocol.h"
 
-// Bench protocol: broadcast these four bytes on the configured Wi-Fi channel.
-// Byte 3 is the switch state: 1 asserts stop, 0 reports release.
-#define ESP_NOW_STOP_CHANNEL 1
-#define ESP_NOW_STOP_MAGIC_0 0x45
-#define ESP_NOW_STOP_MAGIC_1 0x53
-#define ESP_NOW_STOP_VERSION 1
-#define ESP_NOW_STOP_PACKET_SIZE 4
+typedef void (*esp_now_telemetry_handler_t)(const uint8_t sender[6], const uint8_t *data, size_t size);
 
-typedef struct {
-    bool active;
-    bool asserted;
-} esp_now_stop_state_t;
-
-esp_err_t esp_now_stop_init(void);
-esp_now_stop_state_t esp_now_stop_poll(void);
+// Null or all-zero entries leave a route disconnected.
+esp_err_t esp_now_stop_init(const uint8_t peers[STOP_ROUTE_COUNT][6],
+                            esp_now_telemetry_handler_t telemetry_handler);
+bool esp_now_stop_receive(stop_message_t *message);
+esp_err_t esp_now_stop_send(stop_message_t message);
