@@ -126,7 +126,7 @@ static void test_buttons_and_alarm(void)
     exchange(&link, &remote, ++t);
     assert(remote_stop_press(&remote, t));
     assert(remote_stop_next_button(&remote, t, &button));
-    gas_alarm_sample(&gas, ++t, 750, 500); // MQ-5 alone can trip.
+    gas_alarm_sample(&gas, ++t, 750, 1200); // MQ-5 alone can trip.
     update(&link, &gas);
     assert(!detector_link_receive(&link, button, t));
     exchange(&link, &remote, t);
@@ -167,7 +167,7 @@ static void test_buttons_and_alarm(void)
     assert(!remote.latched);
 
     // A fresh detector boot sends warm-up, then samples again before reporting ready.
-    gas_alarm_sample(&gas, ++t, 1100, 500);
+    gas_alarm_sample(&gas, ++t, 1200, 500);
     update(&link, &gas);
     exchange(&link, &remote, t);
     assert(remote.latched);

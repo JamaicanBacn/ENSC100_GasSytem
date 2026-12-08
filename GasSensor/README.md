@@ -41,55 +41,66 @@ button components.
 
 2. Open each board's serial monitor at **115200** and reset with **EN**.
    Record the `Station MAC:` printed by each board.
-3. Create `Code/components/wireless_stop/network_peers.local.h`. Put the
-   detector's address in `DETECTOR_MAC` and the servo's in `SERVO_MAC`.
-   The following addresses are examples:
+3. Create or update `Code/components/wireless_stop/network_peers.local.h`.
+   Enter the actual addresses recorded above. This example puts both servos on
+   the same controller, with MQ-2 wired to PCA9685 output 0 and MQ-5 to output 1.
 
    ```c
-   #define DETECTOR_MAC {0x24, 0x6F, 0x28, 0x12, 0x34, 0x56}
-   #define SERVO_MAC    {0x24, 0x6F, 0x28, 0xAB, 0xCD, 0xEF}
+   #pragma once
+   #define DETECTOR_MAC   {0x24, 0x6F, 0x28, 0x12, 0x34, 0x56}
+   #define MQ2_SERVO_MAC  {0x24, 0x6F, 0x28, 0xAB, 0xCD, 0xEF}
+   #define MQ5_SERVO_MAC  MQ2_SERVO_MAC
+   #define MQ2_SERVO_OUTPUT 0
+   #define MQ5_SERVO_OUTPUT 1
    ```
 
-4. Rebuild and upload both projects with the local header in place.
-   Run PlatformIO **Clean** for each project after creating the header.
-   The controller displays `MANUAL - NO LINK` until the configured detector
-   connects, unless a stop is already latched. This bench link uses unencrypted
-   ESP-NOW unicast on channel 1.
+   For separate controllers, set each servo MAC and output to match its board.
+   Use `MQ2_DETECTOR_MAC` or `MQ5_DETECTOR_MAC` to override the detector
+   address for an individual route. Omit a servo MAC to leave that channel
+   reporting without a servo. Existing configurations that define only
+   `DETECTOR_MAC` and `SERVO_MAC` still use one servo on output 1.
+4. Rebuild and upload both projects with the same local header. If a build
+   does not pick up a new local header, run PlatformIO **Clean** and build
+   again. Use the servo controller's USB connection for the dashboard, or
+   flash a separate USB board with [SensorHub](../Dashboard/README.md#set-up-the-boards).
 
-Both projects use the ESP-IDF components supplied by PlatformIO's
-`espressif32` platform. The initial platform and toolchain download may
-require internet access. Once flashed, the boards exchange ESP-NOW packets
-directly over their built-in Wi-Fi radios. They require no router, hotspot,
-SSID, or internet connection.
+The radio uses ESP-NOW unicast on channel 1 for servo control. The detector
+and servo controller broadcast their own telemetry on the same channel.
 
-At 115200 baud, check `Station MAC:` and `Peer ... on channel 1` on both
-boards. The peer on each board must match the other board's station MAC.
-The servo logs `Detector link up` when it receives detector status. The
-detector logs `Servo link up` when it receives a matching receipt.
+At 115200 baud, check `Station MAC:` and `Route ... peer ... on channel 1`.
+The controller logs `Detector link up` on receipt of a matching sensor status.
+The detector logs `Servo link up` after the controller acknowledges it.
 
 The detector's [standalone Arduino threshold sketch](thresholdtest/thresholdtest.ino)
 prints raw sensor readings. Open that sketch by itself to use it for calibration.
 
 ## Alarm operation
 
-- Both heaters start together and remain powered. The detector waits 20 seconds
+- Both heaters start together. The detector waits 20 seconds
   before sampling either sensor. After the first averaged readings the
   detector can report ready or raise a new alarm. Each boot starts with the
   buzzer off and a fresh alarm state. Check the sensors' actual preheating and
   calibration requirements before interpreting their readings.
-- With the detector ready, press **D27** to run a simulated alarm. The LED
-  and buzzer turn on and the servo displays `TEST STOP`. Press the same button
-  again or press the servo encoder to clear the test and return control at zero.
-- A measured alarm starts if MQ-2 exceeds 1000 counts or MQ-5 exceeds 400
-  counts. A measured alarm takes priority over a simulated test. Either button
-  acknowledges it and silences the buzzer. The LED and servo stop remain active.
-- A reset is offered once readings stay below 900 (MQ-2) and 350 (MQ-5)
-  for five seconds. At `GAS RESET READY`, press either button again to clear
-  the remote latch. An independent local stop on the servo remains latched.
-- The detector retains a boot counter for packet ordering. Alarms begin from
-  fresh readings each run. Unplugging the detector leaves the servo in manual
-  control if that run has no stop. An active stop displays `STOP - NO LINK`
-  after 3.5 seconds and stays latched until a ready message or a servo reboot.
+  The buzzer output is active high. If it sounds during the firmware warm-up,
+  check the buzzer module polarity and the level on GPIO4 during reset.
+- With the detector ready, press **D27** to start a bench test. Press again
+  to clear it. In the two-route setup, consecutive test cycles alternate
+  between MQ-2 and MQ-5.
+- Each channel trips at 1200 raw counts or higher. Each measured alarm
+  stops its assigned output and takes priority over that sensor's test.
+  A momentary press on D27 acknowledges an active alarm and silences its
+  buzzer. The buzzer sounds again if readings remain above the trip threshold
+  after 30 seconds, if a channel trips again after reaching reset-ready, or if
+  a new channel trips. Affected outputs stay stopped until reset.
+- A channel offers reset after its own reading stays at 900 raw counts or lower
+  for five seconds. Press again to clear that
+  channel, then release D27. The next measured alarm triggers the buzzer again.
+  The detector button services all active alarms on that detector.
+  The servo encoder button services active alarms on firmware-default routes.
+  Use the detector button for routes assigned through the dashboard.
+- A stopped servo stays latched through radio link loss. The controller
+  refreshes its link status on a matching packet. Each detector boot starts
+  with fresh readings and a new packet session.
 
 ## Simulate the two-board link
 
@@ -99,7 +110,8 @@ From the repository root on Linux or WSL with Bash and a C compiler:
 bash tests/run_network_sim.sh
 ```
 
-The simulator runs both firmware loops and their shared ESP-NOW transport
-with simulated Wi-Fi, GPIO, ADC, and NVS. It checks MAC filtering, dropped and
-duplicate packets, alarm acknowledgment and reset, detector reboot, and lost
-heartbeats. Use the test button on the actual boards to verify RF and wiring.
+The simulator runs legacy pairing and two separate routes through the actual
+firmware loops with simulated Wi-Fi, GPIO, ADC, and NVS. It checks packet
+filtering and retries, separate servo movement and acknowledgments,
+independent reset, and lost links. Use an unloaded servo on each output to
+verify the physical setup.

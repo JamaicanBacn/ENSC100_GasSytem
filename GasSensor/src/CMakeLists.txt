@@ -5,5 +5,5 @@ endif()
 
 idf_component_register(
     SRCS "main.c" "gas_alarm.c" "detector_link.c"
-    PRIV_REQUIRES ${gpio_driver} esp_adc esp_timer local_button nvs_flash wireless_stop
+    PRIV_REQUIRES ${gpio_driver} esp_adc esp_hw_support esp_timer esp_wifi local_button nvs_flash wireless_stop
 )

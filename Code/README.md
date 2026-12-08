@@ -1,4 +1,4 @@
-# Encoder / servo / LCD bench test
+# Encoder and servo bench test
 
 ESP32 ESP-IDF, PlatformIO. For an unloaded servo or disconnected dummy
 mechanism only. Not a safety-rated appliance controller.
@@ -8,10 +8,14 @@ mechanism only. Not a safety-rated appliance controller.
 | Device | Terminal | ESP32 connection |
 |---|---|---|
 | Encoder | A / CLK | GPIO32 |
-| Encoder | B / DT | GPIO33 |
+| Encoder | B / DT | GPIO35 |
 | Encoder | SW | GPIO27 |
 | Encoder | GND | GND |
 | Encoder module | + | 3.3V |
+
+GPIO35 has no internal pull-up. If the encoder has a bare switch contact or
+an open-drain DT output without a pull-up on the module, connect a 10 kΩ
+resistor between DT and 3.3 V.
 
 Connect the Adafruit PCA9685 servo board as follows. With all six address
 jumpers open, its 7-bit I²C address is `0x40`.
@@ -26,46 +30,27 @@ jumpers open, its 7-bit I²C address is `0x40`.
 | V+ | Separate regulated supply rated for the servo |
 | Output labeled 1 | Servo plug, aligned with signal, V+, and GND |
 
-The servo board labels its outputs 0–15. Plug the servo into the header
+The servo board labels its outputs 0–15. In the single-servo setup, plug the servo into the header
 labeled **1**.
 
-LCD assumes a standard HD44780-compatible 16x2 display with 16-pin header.
-Check labels/datasheet before wiring; the header alone does not identify voltage.
-
-| LCD pin | Name | Connection |
-|---|---|---|
-| 1 | VSS | GND |
-| 2 | VDD | Rated LCD supply (typically 5V) |
-| 3 | VO | Contrast potentiometer wiper |
-| 4 | RS | GPIO19 |
-| 5 | RW | GND (write-only) |
-| 6 | E | GPIO21 |
-| 7–10 | D0–D3 | Unconnected |
-| 11 | D4 | GPIO22 |
-| 12 | D5 | GPIO23 |
-| 13 | D6 | GPIO25 |
-| 14 | D7 | GPIO26 |
-| 15 | A | Backlight supply through resistor if required |
-| 16 | K | GND |
-
-A contrast potentiometer connects across LCD supply and GND. A spare 1k pot
-can be used for a bench test. Verify the backlight current rating and onboard
-resistor before powering it. For 5V LCD logic, verify 3.3V input-high compatibility;
-if not specified, use a 74HCT/74AHCT level shifter powered at 5V. RW must remain
-grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
+For two routed outputs, use the headers specified in the
+[detector pairing configuration](../GasSensor/README.md#build-and-pair).
+One encoder adjusts the enabled outputs on a shared controller. A remote
+stop forces only its assigned output to zero. The USB serial log and dashboard
+report each output independently.
 
 ## Behaviour
 
 - On every boot, the controller commands the calibrated minimum pulse again
-  after the PCA9685 wakes. The LCD shows `RETURNING TO 0` during a one-second
-  hold. Encoder movement starts at zero afterward, including while offline or
+  after the PCA9685 wakes. The controller holds this command for one second
+  before accepting encoder input, including while offline or
   during detector warm-up. Each boot clears old stop latches. Holding the
   encoder button during boot still initiates a local stop.
 - Default 20 detents per revolution, 4 edges per detent; adjust to match encoder.
 - Encoder command is clamped to one logical revolution (0–360 degrees), not wrapped.
-- LCD estimates servo travel from the measured endpoint span, about 160 degrees
-  on the current bench servo. The tilde marks an estimate. Serial logs include
-  the pulse command for calibration.
+- The USB serial log reports the estimated servo angle and pulse command for
+  each output. The estimate uses the measured endpoint span, about 160 degrees
+  on the current bench servo.
 - The PCA9685 starts at the minimum pulse after its oscillator initializes.
   The reported PWM pulse width is nominal and is rounded to a PCA9685 tick.
 - The encoder button toggles the local stop latch when no remote stop is active. Rotation
@@ -89,8 +74,8 @@ grounded. Never connect 5V logic outputs to ESP32 GPIO. Common ground required.
 ## Servo angle calibration
 
 Measure shaft travel from zero to full command with the servo unloaded. The
-LCD interpolates between those endpoints. The current bench measurement was
-about 160 degrees at 544–2400us. This measurement sets the display scale.
+serial angle estimate interpolates between those endpoints. The current bench
+measurement was about 160 degrees at 544–2400us.
 To adjust physical travel, consult the servo's specified pulse range and
 test new endpoints in small steps. The minimum pulse also defines the
 controller's stop position.
@@ -104,23 +89,19 @@ For a different measurement or pulse range, create the local file
 #define SERVO_MEASURED_TRAVEL_DEG 160
 ```
 
-While measuring a new pulse range, use `SERVO_MEASURED_TRAVEL_DEG 0` to display
-command percentage. Rebuild the servo firmware after changing calibration.
+Set `SERVO_MEASURED_TRAVEL_DEG` to zero while measuring a new pulse range.
+The serial log still reports the command pulse width. Rebuild after changing calibration.
 
 ## Position memory
 
-NVS stores the last commanded detent for display in `servo_state/command`.
-A changed command is committed to flash immediately; unchanged values are not rewritten.
-If a commit fails, the firmware logs the error and retries once per second while NVS is
-available. The most recent command can be lost if power is cut before the commit finishes.
-A flash erase removes saved data. NVS initialization or read failures disable
-position history for that run. The controller starts at zero and accepts
-manual commands. NVS includes wear leveling, but flash endurance is finite.
+The primary output's last commanded detent is recorded in
+`servo_state/command`. The firmware logs save failures and retries once a
+second. The controller commands zero on startup.
 
 ## ESP-NOW link
 
 The controller listens to the paired gas detector on channel 1. With no
-detector link, the LCD displays `MANUAL - NO LINK` and the encoder works
+detector link, the controller logs `MANUAL - NO LINK` and the encoder works
 for bench testing. A received test, gas alarm, or detector fault commands
 the servo to zero. During that run, the stop stays latched through link loss
 and detector warm-up until a ready message clears it. A servo reboot starts
@@ -141,8 +122,7 @@ and revision, so a delayed test-clear cannot act on a newer gas alarm.
 | `src/` | ESP32 entry point, controller loop, and remote stop handling |
 | `components/servo_control/` | Encoder, PCA9685 servo PWM, and shared detent range |
 | `components/local_button/` | Debounced active-low GPIO27 button |
-| `components/display/` | Display updates and LCD driver |
-| `components/position_storage/` | NVS storage for the commanded position and stop latch |
+| `components/position_storage/` | NVS storage for the last commanded position |
 | `components/wireless_stop/` | ESP-NOW transport, peer configuration, and shared wire protocol |
 
 Each component declares its sources and dependencies in its own `CMakeLists.txt`.
@@ -159,10 +139,8 @@ COM8 is retained; change upload_port if necessary.
 
 ## Diagnostics
 
-The controller prints boot stages and one status line per second at 115200 baud.
-The LCD runs in a separate task using a one-element FreeRTOS queue; no LCD
-operation blocks the control loop. The LCD initialization message only means
-that the write sequence was sent, since RW is tied to GND.
+At 115200 baud, the controller logs boot stages, output state changes, and
+the PWM command for each assigned output once per second.
 
 - SW should read 1 released, 0 pressed. A LOW at boot latches the local stop.
   Once the detector is ready, release SW and then press again to clear the
@@ -177,9 +155,4 @@ that the write sequence was sent, since RW is tied to GND.
   completes but boot is delayed, press EN once (not BOOT) and compare timestamps.
 - For more travel, use the unloaded bench procedure in
   [Servo angle calibration](#servo-angle-calibration).
-- If LCD is blank, check pin 1 GND, pin 2 rated supply, pin 3 contrast, pin 5
-  grounded RW, and the pin 11–14 data order. Backlight alone is not proof
-  the controller is powered. With typical 5V LCDs, start with VO near GND
-  and adjust. Verify LCD logic voltage compatibility before wiring.
-- LCD updates once per second while idle as well as on state changes.
-- Display shows commands only; it cannot verify physical shutdown.
+- The serial log reports commanded PWM. Verify physical movement on an unloaded servo.

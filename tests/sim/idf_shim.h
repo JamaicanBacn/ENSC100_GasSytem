@@ -12,6 +12,7 @@ enum {
     ESP_ERR_INVALID_STATE,
     ESP_ERR_NO_MEM,
     ESP_ERR_NVS_NOT_FOUND,
+    ESP_ERR_ESPNOW_EXIST,
 };
 #define ESP_IDF_VERSION_MAJOR 6
 #define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
@@ -19,7 +20,7 @@ enum {
 #define ESP_ERROR_CHECK(expr) assert((expr) == ESP_OK)
 #define MACSTR "%02x:%02x:%02x:%02x:%02x:%02x"
 #define MAC2STR(m) (m)[0], (m)[1], (m)[2], (m)[3], (m)[4], (m)[5]
-void sim_log(const char *tag, const char *format, ...) __attribute__((format(printf, 2, 3)));
+void sim_log(const char *tag, const char *format, ...) __attribute__((format(__printf__, 2, 3)));
 #define ESP_LOGI sim_log
 #define ESP_LOGE sim_log
 const char *esp_err_to_name(esp_err_t err);
@@ -57,12 +58,22 @@ esp_err_t esp_now_send(const uint8_t *address, const uint8_t *data, size_t len);
 
 typedef uint32_t TickType_t;
 #define configTICK_RATE_HZ 100
+#define portTICK_PERIOD_MS (1000 / configTICK_RATE_HZ)
+#define pdMS_TO_TICKS(ms) ((ms) / portTICK_PERIOD_MS)
 #define pdTRUE 1
 #define pdFALSE 0
+#define pdPASS pdTRUE
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(lock) ((void)(lock))
+#define portEXIT_CRITICAL(lock) ((void)(lock))
 typedef struct sim_queue *QueueHandle_t;
 QueueHandle_t xQueueCreate(unsigned capacity, size_t size);
 int xQueueSend(QueueHandle_t queue, const void *item, TickType_t wait);
 int xQueueReceive(QueueHandle_t queue, void *item, TickType_t wait);
+void vQueueDelete(QueueHandle_t queue);
+int xTaskCreate(void (*entry)(void *), const char *name, unsigned stack_size,
+                void *arg, unsigned priority, void *handle);
 TickType_t xTaskGetTickCount(void);
 void vTaskDelay(TickType_t ticks);
 void vTaskPrioritySet(void *task, unsigned priority);

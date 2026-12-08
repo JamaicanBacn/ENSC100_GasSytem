@@ -28,12 +28,20 @@ typedef enum {
     STOP_BUTTON,     // One operator press scoped to the snapshot they saw.
 } stop_kind_t;
 
+typedef enum {
+    STOP_ROUTE_LEGACY,
+    STOP_ROUTE_MQ2,
+    STOP_ROUTE_MQ5,
+    STOP_ROUTE_COUNT,
+} stop_route_t;
+
 typedef struct {
     stop_kind_t kind;
     stop_phase_t phase;
     uint32_t session;    // Detector boot counter.
     uint32_t revision;   // Changes each time the detector state changes.
     uint32_t event;      // Identifies the alarm through acknowledgment and reset.
+    stop_route_t route;
 } stop_message_t;
 
 bool stop_phase_has_button_action(stop_phase_t phase);

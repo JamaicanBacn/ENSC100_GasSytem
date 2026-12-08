@@ -1,12 +1,15 @@
 #include "servo.h"
 #include <stdint.h>
 #include "driver/gpio.h"
+#include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "position.h"
 #include "servo_calibration.h"
 
 #if __has_include("driver/i2c_master.h")
 #include "driver/i2c_master.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #define HAVE_I2C_MASTER_DRIVER 1
 #else
 #include "driver/i2c.h"
@@ -17,7 +20,6 @@
 #define PCA9685_SDA_GPIO GPIO_NUM_18
 #define PCA9685_SCL_GPIO GPIO_NUM_5
 #define PCA9685_ADDRESS 0x40
-#define PCA9685_CHANNEL 1
 #define I2C_PORT I2C_NUM_0
 #define I2C_CLOCK_HZ 100000
 #define I2C_TIMEOUT_MS 20
@@ -71,6 +73,36 @@ static void init_i2c(void)
     i2c_master_bus_handle_t bus;
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &bus));
 
+    esp_err_t probe = i2c_master_probe(bus, PCA9685_ADDRESS, I2C_TIMEOUT_MS);
+    if (probe != ESP_OK) {
+        ESP_LOGE("servo", "PCA9685 probe failed at 0x%02x: %s; SDA(GPIO%d)=%d SCL(GPIO%d)=%d",
+                 (unsigned)PCA9685_ADDRESS, esp_err_to_name(probe),
+                 PCA9685_SDA_GPIO, gpio_get_level(PCA9685_SDA_GPIO),
+                 PCA9685_SCL_GPIO, gpio_get_level(PCA9685_SCL_GPIO));
+        if (probe == ESP_ERR_NOT_FOUND) {
+            unsigned responders = 0;
+            // Probe unreserved PCA9685 addresses without writing registers.
+            for (uint8_t address = PCA9685_ADDRESS + 1; address <= 0x77; ++address) {
+                esp_err_t result = i2c_master_probe(bus, address, I2C_TIMEOUT_MS);
+                if (result == ESP_OK) {
+                    ++responders;
+                    ESP_LOGW("servo", "I2C address 0x%02x responded", (unsigned)address);
+                } else if (result != ESP_ERR_NOT_FOUND) {
+                    ESP_LOGW("servo", "I2C scan stopped at 0x%02x: %s",
+                             (unsigned)address, esp_err_to_name(result));
+                    break;
+                }
+            }
+            ESP_LOGI("servo", "I2C scan found %u alternate address(es)", responders);
+        }
+        ESP_LOGW("servo", "Waiting for the servo driver at 0x%02x", (unsigned)PCA9685_ADDRESS);
+        do {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            probe = i2c_master_probe(bus, PCA9685_ADDRESS, I2C_TIMEOUT_MS);
+        } while (probe != ESP_OK);
+    }
+    ESP_LOGI("servo", "PCA9685 responded at 0x%02x", (unsigned)PCA9685_ADDRESS);
+
     const i2c_device_config_t device_config = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = PCA9685_ADDRESS,
@@ -89,7 +121,7 @@ static void init_i2c(void)
 #endif
 }
 
-void servo_init(void)
+void servo_init(unsigned outputs)
 {
     init_i2c();
 
@@ -98,13 +130,15 @@ void servo_init(void)
     write_register(PCA9685_MODE1, MODE1_AUTO_INCREMENT | MODE1_SLEEP);
     write_register(PCA9685_PRE_SCALE, PCA9685_PRESCALE);
     write_register(PCA9685_MODE2, MODE2_TOTEM_POLE);
-    ESP_ERROR_CHECK(servo_set_position(0));
+    for (unsigned output = 0; output < 16; ++output) {
+        if (outputs & (1U << output)) ESP_ERROR_CHECK(servo_set_position(output, 0));
+    }
     write_register(PCA9685_MODE1, MODE1_AUTO_INCREMENT);
     esp_rom_delay_us(500);
     write_register(PCA9685_MODE1, MODE1_AUTO_INCREMENT | MODE1_RESTART);
 }
 
-esp_err_t servo_set_position(int detents)
+esp_err_t servo_set_position(unsigned output, int detents)
 {
     const unsigned clocks_per_tick = PCA9685_PRESCALE + 1;
     const unsigned clocks = servo_pulse_us(detents) * PCA9685_CLOCK_MHZ;
@@ -112,7 +146,7 @@ esp_err_t servo_set_position(int detents)
 
     // Start the pulse at tick zero. Write all four channel registers in one transfer.
     const uint8_t message[] = {
-        PCA9685_LED0_ON_L + 4 * PCA9685_CHANNEL,
+        PCA9685_LED0_ON_L + 4 * output,
         0, 0, (uint8_t)off_tick, (uint8_t)(off_tick >> 8),
     };
     return transmit(message, sizeof(message));

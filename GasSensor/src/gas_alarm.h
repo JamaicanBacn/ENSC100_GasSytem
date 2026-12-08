@@ -1,10 +1,13 @@
 #pragma once
 
-#include "stop_protocol.h"
+#include "sensor_telemetry.h"
 
 #define GAS_WARMUP_MS 20000
 #define GAS_CLEAR_MS 5000
 #define GAS_SAMPLE_GAP_MS 2000
+#define GAS_ACK_SILENCE_MS 30000
+#define GAS_TRIP_ADC 1200
+#define GAS_CLEAR_ADC 900
 
 typedef enum {
     GAS_LATCH_NONE,
@@ -18,6 +21,10 @@ typedef struct {
     uint32_t powered_at;
     uint32_t clear_since;
     uint32_t last_sample;
+    uint32_t acknowledged_at;
+    uint16_t mq2_adc;
+    uint16_t mq5_adc;
+    uint8_t alarm_channels;
     bool has_sample;
     bool acknowledged;
     bool tracking_clear;

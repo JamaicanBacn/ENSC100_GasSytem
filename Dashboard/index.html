@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gas sensor dashboard</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.45 system-ui,sans-serif;--background:light-dark(#eff4f2,#131b1b);--panel:light-dark(#fff,#1b2727);--text:light-dark(#172b2b,#eff7f6);--muted:light-dark(#516768,#abc2c0);--line:light-dark(#d4e1dd,#344948);--red:light-dark(#9c2a35,#ffb6bd);--red-bg:light-dark(#feecee,#462930);--green:light-dark(#17664f,#a5e8ca);--green-bg:light-dark(#e4f4ed,#223d34);--amber:light-dark(#795010,#f8d28a);--amber-bg:light-dark(#fff1d6,#413424);--button:light-dark(#114f49,#a9e0d2);--button-text:light-dark(#fff,#112c2a)}
+*{box-sizing:border-box}body{margin:0;background:var(--background);color:var(--text)}
+main{max-width:1040px;margin:auto;padding:clamp(18px,5vw,54px) clamp(12px,4vw,32px)}
+header,.section-head{display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,5vw,42px);line-height:1.1;letter-spacing:-.035em}
+h2{font-size:1rem}.kicker{color:var(--muted);margin-bottom:7px}.connection{color:var(--muted);font-size:.85rem}.connection[data-live="true"]{color:var(--green)}
+.notice{margin:22px 0 14px;padding:12px 16px;border-radius:8px;background:var(--red-bg);color:var(--red);overflow-wrap:anywhere}
+.table-scroll{overflow-x:auto}
+section{margin-top:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.section-head{padding:13px 15px}.count,small,.empty{color:var(--muted)}
+table{border-collapse:collapse;width:100%;text-align:left}th,td{border-top:1px solid var(--line);padding:10px 15px}
+thead th{font-size:.83rem;color:var(--muted)}tbody th{font-weight:650;overflow-wrap:anywhere}small{display:block;font-size:.75rem;font-weight:400}
+.badge{display:inline-block;border-radius:6px;padding:3px 7px;font-size:.83rem;font-weight:650;background:var(--background);color:var(--muted)}
+.ready{background:var(--green-bg);color:var(--green)}.alert{background:var(--red-bg);color:var(--red)}.attention{background:var(--amber-bg);color:var(--amber)}
+.empty{padding:20px 15px;border-top:1px solid var(--line)}.reading{font-variant-numeric:tabular-nums}
+.device-list{list-style:none;margin:0;padding:0 15px 14px;display:flex;gap:8px 16px;flex-wrap:wrap}.device-list li{display:flex;gap:6px 10px;align-items:center;font-size:.86rem;flex-wrap:wrap}.device-name{overflow-wrap:anywhere}
+.device-list .detector-control{flex-basis:100%;border-top:1px solid var(--line);padding:10px 0 2px}.detector-control .route-message{flex-basis:100%;min-height:0}
+#routing{overflow:hidden}#routing .section-head{padding:20px clamp(14px,3vw,24px);gap:6px 16px}#routing h2{font-size:1.22rem}
+.routing-detail{color:var(--muted);font-size:.9rem;flex-basis:100%}.valve-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:1px;background:var(--line);border-top:1px solid var(--line)}
+.valve-card{padding:clamp(14px,3vw,24px);background:var(--panel);min-width:0;display:grid;gap:13px}.valve-head,.valve-actions{display:flex;gap:8px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.valve-name{font-size:1rem;margin:0}.valve-field{display:grid;gap:6px;font-size:.85rem;font-weight:650}.valve-field select{width:100%;max-width:100%;border:1px solid var(--line);background:var(--background);border-radius:8px;padding:9px 10px;color:var(--text);font:inherit;font-size:1rem;font-weight:450}
+.routing-action{font:inherit;font-size:.86rem;font-weight:650;border:none;border-radius:8px;background:var(--button);color:var(--button-text);padding:9px 13px;cursor:pointer}.routing-action:disabled{opacity:.52;cursor:default}
+.route-message{font-size:.83rem;color:var(--muted);min-height:1.4em}.route-message[data-error="true"]{color:var(--red)}.route-current{font-size:.83rem;color:var(--muted);overflow-wrap:anywhere}.route-current strong{color:var(--text)}
+@media(max-width:500px){th,td{padding-inline:7px}table{font-size:.84rem}}
+</style>
+<main>
+  <header>
+    <div><p class="kicker">Local bench monitor</p><h1>Gas sensor dashboard</h1></div>
+    <p class="connection" id="connection" role="status">Connecting to the dashboard…</p>
+  </header>
+  <p class="notice" id="notice" role="status" hidden></p>
+  <section aria-labelledby="devices-title">
+    <div class="section-head"><h2 id="devices-title">Device connections</h2><p class="count" id="device-count"></p></div>
+    <ul class="device-list" id="device-list"></ul>
+  </section>
+  <section id="routing" aria-labelledby="routing-title">
+    <div class="section-head">
+      <h2 id="routing-title">Valve routing</h2>
+      <p class="routing-detail">Choose which sensor closes each valve. Monitor only keeps the buzzer and dashboard alerts active.</p>
+    </div>
+    <p class="empty" id="routing-empty">Waiting for valve controllers.</p>
+    <div class="valve-grid" id="valve-grid"></div>
+  </section>
+  <section aria-labelledby="sensors">
+    <div class="section-head"><h2 id="sensors">Sensors</h2><p class="count" id="count"></p></div>
+    <p class="empty" id="empty">Waiting for sensor reports.</p>
+    <div class="table-scroll"><table id="sensor-table" hidden>
+      <thead><tr><th scope="col">Sensor</th><th scope="col">State</th><th scope="col">ADC count</th><th scope="col">Last report</th></tr></thead>
+      <tbody id="sensor-rows"></tbody>
+    </table></div>
+  </section>
+  <section aria-labelledby="motors">
+    <div class="section-head"><h2 id="motors">Motors</h2><p class="count" id="motor-count"></p></div>
+    <p class="empty" id="motor-empty">Waiting for motor reports.</p>
+    <div class="table-scroll"><table id="motor-table" hidden>
+      <thead><tr><th scope="col">Controller</th><th scope="col">State</th><th scope="col">PWM command</th><th scope="col">Detector link</th><th scope="col">Last report</th></tr></thead>
+      <tbody id="motor-rows"></tbody>
+    </table></div>
+  </section>
+</main>
+<script>
+const connection = document.getElementById("connection");
+const notice = document.getElementById("notice");
+const count = document.getElementById("count");
+const empty = document.getElementById("empty");
+const table = document.getElementById("sensor-table");
+const rows = document.getElementById("sensor-rows");
+const deviceCount = document.getElementById("device-count");
+const deviceList = document.getElementById("device-list");
+const motorCount = document.getElementById("motor-count");
+const motorEmpty = document.getElementById("motor-empty");
+const motorTable = document.getElementById("motor-table");
+const motorRows = document.getElementById("motor-rows");
+const valveGrid = document.getElementById("valve-grid");
+const routingEmpty = document.getElementById("routing-empty");
+const valveCards = new Map();
+const deviceRows = new Map();
+
+function element(tag, value, className) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function ageText(age) {
+  return age === null ? "—" : age < 2 ? "Just now" : age + "s ago";
+}
+
+function showDevices(devices) {
+  deviceCount.textContent = devices.length ? `${devices.filter(device => device.online).length} of ${devices.length} online`
+    : "Waiting for ESP32 reports";
+  const keys = new Set();
+  for (const device of devices) {
+    const key = `${device.kind}/${device.mac}`;
+    keys.add(key);
+    if (!deviceRows.has(key)) {
+      const row = document.createElement("li");
+      const name = element("span", `${device.kind} · ${device.label}`, "device-name");
+      if (device.label !== device.mac) name.append(element("small", device.mac));
+      const badge = element("span", "", "badge");
+      const button = element("button", "", "routing-action");
+      button.type = "button";
+      const message = element("span", "", "route-message");
+      message.setAttribute("role", "status");
+      row.append(name, badge, button, message);
+      deviceList.append(row);
+      deviceRows.set(key, {row, badge, button, message});
+    }
+    const ui = deviceRows.get(key);
+    const detection = device.detection;
+    ui.row.classList.toggle("detector-control", Boolean(detection));
+    const paused = detection?.enabled === false;
+    ui.badge.textContent = !device.online ? "Offline" : paused ? "Detection paused" : "Online";
+    ui.badge.className = "badge " + (paused ? "attention" : device.online ? "ready" : "");
+    ui.button.hidden = !detection;
+    const pending = detection?.pending || ui.inFlight;
+    const instruction = paused ? "Assigned valves have been sent a stop command." :
+      "Pausing switches off both MQ heaters and sends a stop command to assigned valves.";
+    ui.button.textContent = paused ? "Resume detection" : "Pause detection";
+    ui.button.setAttribute("aria-label", `${ui.button.textContent} for ${device.label}`);
+    ui.button.disabled = !device.online || detection?.enabled == null || Boolean(pending);
+    ui.message.hidden = !detection;
+    const error = ui.error || detection?.error;
+    ui.message.dataset.error = Boolean(error);
+    ui.message.textContent = pending ? "Waiting for detector confirmation…" :
+      error || (device.online && detection?.enabled != null ? instruction : "Detector control unavailable.");
+    ui.button.onclick = async () => {
+      ui.inFlight = true;
+      ui.error = null;
+      ui.button.disabled = true;
+      ui.message.dataset.error = "false";
+      ui.message.textContent = "Sending command…";
+      try {
+        const response = await fetch("/api/detectors", {method: "POST", headers: {"Content-Type": "application/json"},
+          signal: AbortSignal.timeout(2500), body: JSON.stringify({mac: device.mac, enabled: paused})});
+        if (!response.ok) throw new Error((await response.json()).error);
+      } catch (error) {
+        ui.error = error?.message || "Could not send the detector command.";
+      } finally {
+        ui.inFlight = false;
+      }
+    };
+  }
+  for (const [key, ui] of deviceRows) {
+    if (!keys.has(key)) { ui.row.remove(); deviceRows.delete(key); }
+  }
+}
+
+function newValveCard(motor) {
+  const card = element("article", "", "valve-card");
+  const head = element("div", "", "valve-head");
+  const title = element("h3", "Valve " + (motor.output + 1), "valve-name");
+  title.append(element("small", `${motor.mac} · Output ${motor.output}`));
+  const badge = element("span", "", "badge");
+  head.append(title, badge);
+  const current = element("p", "", "route-current");
+  const label = element("label", "Sensor for Valve " + (motor.output + 1), "valve-field");
+  const select = document.createElement("select");
+  label.append(select);
+  const actions = element("div", "", "valve-actions");
+  const button = element("button", "Apply assignment", "routing-action");
+  button.type = "button";
+  const message = element("span", "", "route-message");
+  message.setAttribute("role", "status");
+  actions.append(message, button);
+  card.append(head, current, label, actions);
+  valveGrid.append(card);
+  return {card, current, badge, select, button, message, inFlight: false, draft: null, choicesKey: null};
+}
+
+function showValves(motors, sensors) {
+  routingEmpty.hidden = motors.length > 0;
+  const keys = new Set();
+  const channels = new Map(sensors.map(sensor => [`${sensor.mac}/${sensor.channel}`, sensor]));
+  for (const motor of motors) {
+    const key = `${motor.mac}/${motor.output}`;
+    keys.add(key);
+    const ui = valveCards.get(key) || newValveCard(motor);
+    valveCards.set(key, ui);
+    const applied = motor.sensor?.join("/") ?? "none";
+    const sensorName = id => {
+      const sensor = channels.get(id);
+      if (sensor) return `${sensor.model} · ${sensor.board}`;
+      const [mac, channel] = id.split("/");
+      return channel === "0" ? `Both MQ sensors · ${mac}` : `MQ-${channel === "1" ? "2" : "5"} · ${mac}`;
+    };
+    const choices = [["none", "Monitor only"]];
+    for (const [id, sensor] of channels) {
+      if (sensor.assignable || id === applied) choices.push([id, sensorName(id)]);
+    }
+    if (applied !== "none" && !choices.some(([id]) => id === applied)) {
+      choices.push([applied, sensorName(applied)]);
+    }
+    const choicesKey = JSON.stringify(choices);
+    if (choicesKey !== ui.choicesKey && document.activeElement !== ui.select) {
+      ui.select.replaceChildren(...choices.map(([value, name]) => new Option(name, value)));
+      ui.choicesKey = choicesKey;
+    }
+    ui.badge.textContent = motor.state;
+    ui.badge.className = "badge " + ({Ready: "ready", Stopped: "attention", "Driver unavailable": "alert"}[motor.state] || "");
+    const current = !motor.route_known ? "Awaiting assignment report" : applied === "none" ? "Monitor only" : sensorName(applied);
+    ui.current.replaceChildren("Active assignment · ", element("strong", current));
+    if (ui.draft === applied || (ui.draft && !choices.some(([id]) => id === ui.draft))) ui.draft = null;
+    if (document.activeElement !== ui.select) ui.select.value = ui.draft ?? applied;
+    const unavailable = !motor.online || !motor.route_known || motor.state === "Driver unavailable";
+    const pending = motor.route_pending || ui.inFlight;
+    ui.select.disabled = unavailable || pending;
+    const update = () => {
+      ui.button.disabled = unavailable || pending || !ui.draft || ui.draft === applied;
+      const feedback = ui.error || motor.route_feedback?.message;
+      ui.message.dataset.error = Boolean(ui.error || motor.route_feedback?.error);
+      const effect = ui.draft === "none" ? "This valve will use manual control." : "This sensor will close the valve on alarm.";
+      ui.message.textContent = pending ? "Waiting for valve confirmation…" : feedback || (ui.draft ? effect : "");
+    };
+    ui.select.onchange = () => { ui.error = null; ui.draft = ui.select.value; update(); };
+    ui.button.onclick = async () => {
+      if (ui.button.disabled) return;
+      const [mac, channel] = ui.draft.split("/");
+      ui.inFlight = true;
+      ui.button.disabled = ui.select.disabled = true;
+      ui.message.textContent = "Sending assignment…";
+      try {
+        const response = await fetch("/api/routes", {method: "POST", headers: {"Content-Type": "application/json"},
+          signal: AbortSignal.timeout(2500), body: JSON.stringify({mac: motor.mac, output: motor.output,
+            sensor: mac === "none" ? null : {mac, channel: Number(channel)}})});
+        if (!response.ok) throw new Error((await response.json()).error);
+        ui.error = null;
+      } catch (error) {
+        ui.error = error?.message || "Could not send assignment.";
+        ui.message.textContent = ui.error;
+        ui.message.dataset.error = "true";
+      } finally {
+        ui.inFlight = false;
+      }
+    };
+    update();
+  }
+  for (const [key, ui] of valveCards) {
+    if (!keys.has(key)) { ui.card.remove(); valveCards.delete(key); }
+  }
+}
+
+function render({hub, sensors, motors, devices = []}) {
+  connection.dataset.live = hub.connected;
+  connection.textContent = hub.connected ? "USB hub connected" :
+    hub.port ? "Waiting for hub on " + hub.port : "USB hub not configured";
+  const alarms = sensors.filter(sensor => sensor.triggered);
+  notice.textContent = alarms.length ? "Gas alarm · " +
+    alarms.map(sensor => sensor.board + " · " + sensor.model).join(", ") : hub.error || "";
+  notice.hidden = !notice.textContent;
+  showDevices(devices);
+  showValves(motors, sensors);
+  count.textContent = sensors.length ? sensors.filter(sensor => sensor.online).length +
+    " of " + sensors.length + " reporting" : "";
+  empty.textContent = "Waiting for sensor reports.";
+  empty.hidden = sensors.length > 0;
+  table.hidden = sensors.length === 0;
+  rows.replaceChildren(...sensors.map(sensor => {
+    const row = document.createElement("tr");
+    const label = element("th", sensor.board + " · " + sensor.model);
+    label.scope = "row";
+    if (sensor.board !== sensor.mac) label.append(element("small", sensor.mac));
+    const state = document.createElement("td");
+    const category = ["Gas alarm", "Fault"].includes(sensor.state) ? "alert" :
+      sensor.state === "Ready" ? "ready" :
+      ["Offline", "Awaiting report"].includes(sensor.state) ? "" : "attention";
+    state.append(element("span", sensor.state, "badge " + category));
+    row.append(label, state, element("td", sensor.readout ?? "—", "reading"),
+      element("td", ageText(sensor.age)));
+    return row;
+  }));
+  motorCount.textContent = motors.length ? motors.filter(motor => motor.online).length +
+    " of " + motors.length + " reporting" : "";
+  motorEmpty.textContent = "Waiting for motor reports.";
+  motorEmpty.hidden = motors.length > 0;
+  motorTable.hidden = motors.length === 0;
+  motorRows.replaceChildren(...motors.map(motor => {
+    const row = document.createElement("tr");
+    const label = element("th", "Output " + motor.output);
+    label.scope = "row";
+    label.append(element("small", motor.mac));
+    const state = document.createElement("td");
+    const category = {Ready: "ready", Stopped: "attention", "Driver unavailable": "alert"};
+    state.append(element("span", motor.state, "badge " + (category[motor.state] || "")));
+    if (motor.detail) state.append(element("small", motor.detail));
+    const pulse = motor.pulse_us === null ? "—" : motor.pulse_us + " µs";
+    const link = motor.detector_online === null ? "—" : motor.detector_online ? "Online" : "Offline";
+    row.append(label, state, element("td", pulse, "reading"), element("td", link),
+      element("td", ageText(motor.age)));
+    return row;
+  }));
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("/api/status", {signal: AbortSignal.timeout(2500)});
+    if (!response.ok) throw new Error("Status unavailable");
+    render(await response.json());
+  } catch {
+    connection.dataset.live = "false";
+    connection.textContent = "Dashboard connection lost";
+    showDevices([]);
+    deviceCount.textContent = "Device status unavailable";
+    table.hidden = true;
+    count.textContent = "";
+    empty.textContent = "Waiting for the local server.";
+    empty.hidden = false;
+    motorTable.hidden = true;
+    motorCount.textContent = "";
+    motorEmpty.textContent = "Waiting for the local server.";
+    motorEmpty.hidden = false;
+    showValves([], []);
+    notice.hidden = true;
+  }
+  setTimeout(refresh, 1000);
+}
+refresh();
+</script>
+</html>

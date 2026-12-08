@@ -7,6 +7,7 @@ typedef struct {
     unsigned attempts;
     uint32_t last_send;
     uint32_t last_receipt;
+    uint32_t applied_revision;
     bool has_receipt;
 } detector_link_t;
 

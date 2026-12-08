@@ -1,17 +1,11 @@
 #include "gas_alarm.h"
 
-// Bench ADC counts from the detector sketch, with lower clear thresholds
-// to keep minor changes around a trip point from releasing the latch.
-#define MQ2_TRIP 1000
-#define MQ5_TRIP 400
-#define MQ2_CLEAR 900
-#define MQ5_CLEAR 350
-
 static void start_alarm(gas_alarm_t *alarm, gas_latch_t latch)
 {
     ++alarm->event;
     if (alarm->event == 0) alarm->event = 1;
     alarm->latch = latch;
+    alarm->alarm_channels = 0;
     alarm->acknowledged = false;
     alarm->tracking_clear = false;
     alarm->can_reset = false;
@@ -34,12 +28,22 @@ void gas_alarm_sample(gas_alarm_t *alarm, uint32_t now, int mq2, int mq5)
     bool sample_gap = alarm->has_sample && now - alarm->last_sample > GAS_SAMPLE_GAP_MS;
     alarm->has_sample = true;
     alarm->last_sample = now;
-    if (mq2 > MQ2_TRIP || mq5 > MQ5_TRIP) {
+    alarm->mq2_adc = mq2;
+    alarm->mq5_adc = mq5;
+    uint8_t tripped = (mq2 >= GAS_TRIP_ADC ? SENSOR_MQ2 : 0) |
+                      (mq5 >= GAS_TRIP_ADC ? SENSOR_MQ5 : 0);
+    if (tripped) {
         if (alarm->latch != GAS_LATCH_REAL) start_alarm(alarm, GAS_LATCH_REAL);
+        if (alarm->acknowledged &&
+            ((alarm->can_reset && !sample_gap) || (tripped & ~alarm->alarm_channels) ||
+             now - alarm->acknowledged_at >= GAS_ACK_SILENCE_MS)) {
+            alarm->acknowledged = false;
+        }
+        alarm->alarm_channels |= tripped;
     }
     if (alarm->latch != GAS_LATCH_REAL) return;
 
-    if (mq2 >= MQ2_CLEAR || mq5 >= MQ5_CLEAR) {
+    if (mq2 > GAS_CLEAR_ADC || mq5 > GAS_CLEAR_ADC) {
         alarm->tracking_clear = false;
         alarm->can_reset = false;
         return;
@@ -64,8 +68,13 @@ void gas_alarm_press(gas_alarm_t *alarm, bool local_press, uint32_t now)
     case GAS_LATCH_REAL:
         if (!alarm->acknowledged) {
             alarm->acknowledged = true;
+            alarm->acknowledged_at = now;
         } else if (alarm->can_reset) {
             alarm->latch = GAS_LATCH_NONE;
+            alarm->alarm_channels = 0;
+            alarm->acknowledged = false;
+            alarm->tracking_clear = false;
+            alarm->can_reset = false;
         }
         break;
     case GAS_LATCH_TEST:

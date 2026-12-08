@@ -11,6 +11,7 @@ bool detector_link_update(detector_link_t *link, stop_phase_t phase, uint32_t ev
     link->snapshot.event = event;
     if (++link->snapshot.revision == 0) link->snapshot.revision = 1;
     link->attempts = 0;
+    link->applied_revision = 0;
     return true;
 }
 
@@ -22,6 +23,7 @@ bool detector_link_receive(detector_link_t *link, stop_message_t incoming, uint3
         link->attempts = STOP_MAX_ATTEMPTS;
         link->last_receipt = now;
         link->has_receipt = true;
+        link->applied_revision = incoming.revision;
     }
     return incoming.kind == STOP_BUTTON && stop_phase_has_button_action(incoming.phase);
 }
